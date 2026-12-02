@@ -1,0 +1,185 @@
+{
+  "app_name": "StudentHub",
+  "personality": "4 Tactile / Playful LIGHT (Warm, friendly, accessible visual style with student-friendly learning screens and clean navigation)",
+  "personality_one_liner": "A warm, friendly, bilingual educational companion where Socratic AI tutoring, structured lessons, and pronunciation practice meet playful touchability.",
+  "color": {
+    "surface": "#FFFDF9",
+    "onSurface": "#1F1C18",
+    "surfaceSecondary": "#F5EFEB",
+    "onSurfaceSecondary": "#3A3530",
+    "surfaceTertiary": "#EAE3DD",
+    "onSurfaceTertiary": "#524A43",
+    "surfaceInverse": "#26221D",
+    "onSurfaceInverse": "#FFFDF9",
+    "brand": "#E06A3B",
+    "brandPrimary": "#E06A3B",
+    "onBrandPrimary": "#FFFDF9",
+    "brandSecondary": "#3A8678",
+    "onBrandSecondary": "#FFFDF9",
+    "brandTertiary": "#FCEEE7",
+    "onBrandTertiary": "#E06A3B",
+    "success": "#3A8678",
+    "onSuccess": "#FFFDF9",
+    "warning": "#E89B27",
+    "onWarning": "#FFFDF9",
+    "error": "#D9534F",
+    "onError": "#FFFDF9",
+    "info": "#2B7A78",
+    "onInfo": "#FFFDF9",
+    "border": "#E5DDD4",
+    "borderStrong": "#C2B5A8",
+    "divider": "#EFEAE3",
+    "muted": "#7A7067",
+    "onBrand": "#FFFDF9"
+  },
+  "typography": {
+    "displayFontFamily": "PlusJakartaSans",
+    "textFontFamily": "PlusJakartaSans",
+    "scale": {
+      "sm": 12,
+      "base": 14,
+      "lg": 16,
+      "xl": 20,
+      "2xl": 24
+    }
+  },
+  "spacing": {
+    "rule": "Generous warm touchable padding, comfortable vertical rhythm with 16pt outer margins, 12pt inner gaps, and sticky bottom action containers with safe-area clearance.",
+    "xs": 4,
+    "sm": 8,
+    "md": 12,
+    "lg": 16,
+    "xl": 24,
+    "2xl": 32,
+    "3xl": 48
+  },
+  "radius_tokens": {
+    "sm": 8,
+    "md": 14,
+    "lg": 22,
+    "pill": 999
+  },
+  "shadow_tier": "2",
+  "navigation": "bottom_tabs",
+  "icon_set": "Ionicons",
+  "glassmorphism": {
+    "enabled": false,
+    "do's": [
+      "Use solid warm cream surfaces with chunky rounded cards and soft terracotta & botanical accents.",
+      "Keep interactive targets ≥44pt with cheerful tactile states."
+    ],
+    "dont's": [
+      "Avoid heavy dark glassmorphism or cold metallic SaaS cards.",
+      "Never use grey-on-pastel combinations."
+    ]
+  },
+  "platform_libraries": {
+    "glass": {
+      "ios": "expo-blur",
+      "android": "expo-blur",
+      "low_end_android_fallback": "solid surfaceSecondary"
+    },
+    "image": "expo-image",
+    "blur": "expo-blur",
+    "bottom_sheet": "@gorhom/bottom-sheet",
+    "animation": "react-native-reanimated",
+    "gesture": "react-native-gesture-handler"
+  },
+  "screens": [
+    {
+      "name": "Auth / Onboarding",
+      "purpose": "Seamless email+password or Google sign-in and bilingual setup (English default, Arabic RTL support).",
+      "states": {
+        "loading": "Centered warm spinner with greeting prompt",
+        "empty": "Clean welcome illustration with login/signup toggle",
+        "error": "Friendly inline error banner with retry button"
+      },
+      "layout": "Hero welcome illustration, language selector toggle (EN/AR), Google social login button, email/password tabs, clean touchable inputs with label above."
+    },
+    {
+      "name": "Student Dashboard",
+      "purpose": "Primary learning hub displaying today's progress, streak counter, 'continue learning' card, quick AI tutor entry, and subject shortcuts.",
+      "states": {
+        "loading": "Skeleton card loaders for streak and continue learning",
+        "empty": "Encouraging zero-state card with 'Explore Lessons' CTA",
+        "error": "Error card with retry button to reload dashboard stats"
+      },
+      "layout": "Top greeting header with bilingual toggle and notification bell, Streak & Points badge banner, Continue Learning featured hero card with progress bar, quick subject category pills, and recent lesson list."
+    },
+    {
+      "name": "AI Socratic Tutor Chat",
+      "purpose": "Persistent AI tutor powered by GPT 5.6 Terra providing Socratic guidance, guiding questions, and hints instead of direct answers.",
+      "states": {
+        "loading": "Typing indicator bubble with animated bouncing dots",
+        "empty": "Friendly greeting prompt: 'Ask me anything about your studies! I'll guide you step by step.'",
+        "error": "Error banner with 'Resend Message' option"
+      },
+      "layout": "Sticky header with AI model badge ('GPT 5.6 Terra Socratic'), scrolling conversation history with distinct student and AI tutor chat bubbles, and sticky bottom input bar with send button and microphone quick action."
+    },
+    {
+      "name": "Lesson Library & Detail",
+      "purpose": "Structured catalog of books, videos, and presentations organized by school and university levels with full viewer support.",
+      "states": {
+        "loading": "Skeleton grid loader for lesson cards",
+        "empty": "Friendly empty state illustration with 'Reset Filters' CTA",
+        "error": "Error message with 'Retry Loading Library' button"
+      },
+      "layout": "Search bar with subject & level filter pills (School / University, Books / Videos / Presentations), vertical card feed with real thumbnail previews, and immersive reader/player detail view."
+    },
+    {
+      "name": "Quizzes & Practice",
+      "purpose": "Interactive multiple-choice quizzes and practice activities with instant scoring and feedback.",
+      "states": {
+        "loading": "Spinner loading quiz questions",
+        "empty": "No quizzes available for this module",
+        "error": "Error card with retry option"
+      },
+      "layout": "Top question progress indicator, question card with prompt and options, immediate selection feedback, and celebratory score summary modal on completion."
+    },
+    {
+      "name": "Pronunciation Practice",
+      "purpose": "Record student voice reading words or phrases and receive instant AI pronunciation scoring and phonetic feedback.",
+      "states": {
+        "loading": "Initializing audio recorder state",
+        "empty": "Select a phrase to begin pronunciation practice",
+        "error": "Microphone permission error card with settings prompt"
+      },
+      "layout": "Target phrase display card with audio listen button, prominent pulsing Record button, live waveform visualizer, and AI feedback breakdown card with score percentage."
+    },
+    {
+      "name": "Notifications",
+      "purpose": "Activity feed for lesson reminders, quiz results, and tutor messages.",
+      "states": {
+        "loading": "Skeleton notification rows",
+        "empty": "Zero notifications illustration with 'All caught up!' message",
+        "error": "Error card with reload button"
+      },
+      "layout": "Grouped notification list with icon indicators, unread status badges, and timestamp metadata."
+    },
+    {
+      "name": "Admin Dashboard",
+      "purpose": "Admin-only screen for managing users, learning content (lessons, books, videos, quizzes), and viewing platform analytics.",
+      "states": {
+        "loading": "Loading admin metrics and user lists",
+        "empty": "No items found in this management tab",
+        "error": "Error banner with retry button"
+      },
+      "layout": "Admin summary metrics cards (Total Students, Active Lessons, Quiz Completion Rate), tabbed management views (Users, Content, Analytics), and action buttons to add or edit lessons."
+    }
+  ],
+  "images": {
+    "auth_hero": {
+      "url": "https://images.unsplash.com/photo-1523240795612-9a054b0db644?auto=format&fit=crop&w=800&q=80",
+      "alt": "Students studying together warmly"
+    },
+    "dashboard_hero": {
+      "url": "https://images.unsplash.com/photo-1434030216411-0b793f4b4173?auto=format&fit=crop&w=800&q=80",
+      "alt": "Cozy study desk with books and laptop"
+    },
+    "library_banner": {
+      "url": "https://images.unsplash.com/photo-1497633762265-9d179a990aa6?auto=format&fit=crop&w=800&q=80",
+      "alt": "Library bookshelf with warm lighting"
+    }
+  },
+  "instructions_to_main_agent": "Ensure bilingual English/Arabic (EN/AR) layout support with RTL/LTR switching and default English interface. Implement the persistent GPT 5.6 Terra Socratic AI tutor with conversation history and Socratic questioning. Include email+password and Google sign-in options, pronunciation record & AI-score practice, structured lesson library (books, videos, presentations), quizzes with scoring, notifications, and an admin dashboard for user and content management. Use Tactile Playful Light personality with warm cream surfaces, terracotta & botanical accents, and generous touchable touch targets ≥44pt."
+}
