@@ -566,6 +566,31 @@ class QuizSubmitInput(BaseModel):
     answers: List[Dict[str, Any]]  # [{question_id, answer_index}]
 
 
+class QuizCheckInput(BaseModel):
+    question_id: str
+    answer_index: int
+
+
+@app.post("/api/quizzes/{quiz_id}/check")
+async def check_quiz_answer(quiz_id: str, input: QuizCheckInput, user: dict = Depends(get_current_user)):
+    doc = await db.quizzes.find_one({"quiz_id": quiz_id, "deleted_at": None}, {"_id": 0})
+    if not doc or not doc.get("published"):
+        raise HTTPException(status_code=404, detail="Quiz not found")
+    question = next(
+        (question for question in doc.get("questions", []) if question["question_id"] == input.question_id),
+        None,
+    )
+    if not question:
+        raise HTTPException(status_code=404, detail="Question not found")
+    correct_index = question["correct_index"]
+    return {
+        "correct": input.answer_index == correct_index,
+        "correct_index": correct_index,
+        "explanation_en": question.get("explanation_en", ""),
+        "explanation_ar": question.get("explanation_ar", ""),
+    }
+
+
 @app.post("/api/quizzes/{quiz_id}/submit")
 async def submit_quiz(quiz_id: str, input: QuizSubmitInput, user: dict = Depends(get_current_user)):
     doc = await db.quizzes.find_one({"quiz_id": quiz_id, "deleted_at": None}, {"_id": 0})

@@ -14,6 +14,7 @@ import { makeStyles, radius, spacing, useTheme } from "@/src/theme";
 
 type Question = { question_id: string; prompt_en: string; prompt_ar: string; options_en: string[]; options_ar: string[] };
 type Quiz = { quiz_id: string; title_en: string; title_ar: string; subject: string; level: string; questions: Question[] };
+type AnswerCheck = { correct: boolean; correct_index: number; explanation_en: string; explanation_ar: string };
 
 export default function QuizScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -29,14 +30,18 @@ export default function QuizScreen() {
 
   const [index, setIndex] = useState(0);
   const [answers, setAnswers] = useState<Record<string, number>>({});
+  const [answerChecks, setAnswerChecks] = useState<Record<string, AnswerCheck>>({});
   const [revealed, setRevealed] = useState(false);
+  const [checking, setChecking] = useState(false);
   const [showSummary, setShowSummary] = useState(false);
   const [result, setResult] = useState<{ score: number; total: number; points_earned: number } | null>(null);
 
   useEffect(() => {
     setIndex(0);
     setAnswers({});
+    setAnswerChecks({});
     setRevealed(false);
+    setChecking(false);
     setShowSummary(false);
     setResult(null);
   }, [id]);
@@ -69,15 +74,27 @@ export default function QuizScreen() {
   const q = data.questions[index];
   const prompt = lang === "ar" ? q.prompt_ar : q.prompt_en;
   const options = lang === "ar" && q.options_ar?.length ? q.options_ar : q.options_en;
-  const correctIndex = (q as any).correct_index as number | undefined;
   const selected = answers[q.question_id];
+  const answerCheck = answerChecks[q.question_id];
   const isLast = index === data.questions.length - 1;
   const pct = result ? Math.round((result.score / Math.max(result.total, 1)) * 100) : 0;
 
-  const choose = (i: number) => {
-    if (revealed) return;
+  const choose = async (i: number) => {
+    if (revealed || checking) return;
     setAnswers((prev) => ({ ...prev, [q.question_id]: i }));
-    setRevealed(true);
+    setChecking(true);
+    try {
+      const check = await api<AnswerCheck>(`/quizzes/${id}/check`, {
+        method: "POST",
+        body: { question_id: q.question_id, answer_index: i },
+      });
+      setAnswerChecks((prev) => ({ ...prev, [q.question_id]: check }));
+      setRevealed(true);
+    } catch {
+      toast(t("error_generic"), "error");
+    } finally {
+      setChecking(false);
+    }
   };
 
   const next = () => {
@@ -116,14 +133,14 @@ export default function QuizScreen() {
         <View style={{ gap: spacing.sm }}>
           {options.map((opt, i) => {
             const chosen = selected === i;
-            const isCorrect = revealed && correctIndex !== undefined && i === correctIndex;
-            const isWrong = revealed && chosen && correctIndex !== undefined && i !== correctIndex;
+            const isCorrect = revealed && answerCheck !== undefined && i === answerCheck.correct_index;
+            const isWrong = revealed && chosen && answerCheck !== undefined && i !== answerCheck.correct_index;
             return (
               <Pressable
                 key={i}
                 testID={`quiz-option-${index}-${i}`}
                 onPress={() => choose(i)}
-                disabled={revealed}
+                disabled={revealed || checking}
                 style={[
                   styles.option,
                   chosen && !revealed && styles.optionChosen,
@@ -143,16 +160,23 @@ export default function QuizScreen() {
         </View>
 
         {revealed ? (
-          <View
-            style={[
-              styles.feedback,
-              selected === correctIndex ? { backgroundColor: colors.success } : { backgroundColor: colors.error },
-            ]}
-            testID="quiz-feedback"
-          >
-            <Text style={styles.feedbackText}>
-              {selected === correctIndex ? t("correct") : t("incorrect")}
-            </Text>
+          <View style={{ gap: spacing.sm }}>
+            <View
+              style={[
+                styles.feedback,
+                answerCheck?.correct ? { backgroundColor: colors.success } : { backgroundColor: colors.error },
+              ]}
+              testID="quiz-feedback"
+            >
+              <Text style={styles.feedbackText}>
+                {answerCheck?.correct ? t("correct") : t("incorrect")}
+              </Text>
+            </View>
+            {(lang === "ar" ? answerCheck?.explanation_ar : answerCheck?.explanation_en) ? (
+              <Text style={[styles.explanation, txtAlign(isRTL)]}>
+                {lang === "ar" ? answerCheck?.explanation_ar : answerCheck?.explanation_en}
+              </Text>
+            ) : null}
           </View>
         ) : null}
       </ScrollView>
@@ -193,6 +217,7 @@ export default function QuizScreen() {
                 onPress={() => {
                   setIndex(0);
                   setAnswers({});
+                  setAnswerChecks({});
                   setRevealed(false);
                   setShowSummary(false);
                   setResult(null);
@@ -253,6 +278,7 @@ const useStyles = makeStyles((colors) => ({
   optionText: { flex: 1, fontSize: 15, fontWeight: "600", color: colors.onSurface },
   feedback: { borderRadius: radius.sm, padding: spacing.md, alignItems: "center" },
   feedbackText: { color: colors.onSurfaceInverse, fontWeight: "800", fontSize: 14 },
+  explanation: { color: colors.onSurface, fontSize: 14, lineHeight: 21 },
   bottomBar: { position: "absolute", left: 0, right: 0, bottom: 0, paddingHorizontal: spacing.lg, paddingTop: spacing.md, backgroundColor: colors.surface, borderTopWidth: 1, borderTopColor: colors.divider },
   summaryBackdrop: { flex: 1, backgroundColor: "rgba(31,28,24,0.55)", alignItems: "center", justifyContent: "center", padding: spacing.xl },
   summaryCard: {
