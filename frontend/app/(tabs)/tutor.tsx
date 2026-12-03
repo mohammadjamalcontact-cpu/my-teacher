@@ -32,6 +32,7 @@ export default function TutorScreen() {
   const [showHistory, setShowHistory] = useState(false);
   const scrollRef = useRef<ScrollViewInstance>(null);
   const turn = useRef(0);
+  const lastSent = useRef<{ chatId: string; text: string } | null>(null);
 
   const chats = useQuery<{ chats: Chat[] }>({ queryKey: ["tutor", "chats"], queryFn: () => api("/tutor/chats") });
   const messages = useQuery<{ messages: Message[] }>({
@@ -81,6 +82,7 @@ export default function TutorScreen() {
       setChatId(id);
       queryClient.invalidateQueries({ queryKey: ["tutor", "chats"] });
     }
+    lastSent.current = { chatId: id, text };
     const myTurn = ++turn.current;
     setSending(true);
     setDraft("");
@@ -108,6 +110,11 @@ export default function TutorScreen() {
   };
 
   const msgs = messages.data?.messages ?? [];
+  const lastUserMessage = [...msgs].reverse().find((message) => message.role === "user")?.text;
+  const retryMessage =
+    (lastSent.current?.chatId === chatId ? lastSent.current.text : undefined) ??
+    lastUserMessage ??
+    "";
   const align = (role: string) => (role === "user" ? "flex-end" : "flex-start");
 
   return (
@@ -190,7 +197,14 @@ export default function TutorScreen() {
             <View style={styles.errorBox} testID="tutor-error">
               <Ionicons name="alert-circle" size={16} color={colors.onError} />
               <Text style={styles.errorText}>{error}</Text>
-              <Pressable testID="tutor-resend-button" onPress={() => setError("")} style={styles.resendButton}>
+              <Pressable
+                testID="tutor-resend-button"
+                onPress={() => {
+                  if (retryMessage) void send(retryMessage);
+                }}
+                style={styles.resendButton}
+                accessibilityRole="button"
+              >
                 <Text style={styles.resendText}>{t("resend")}</Text>
               </Pressable>
             </View>

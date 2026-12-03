@@ -33,6 +33,26 @@ type Lesson = {
   completed: boolean;
 };
 
+function LessonVideoPlayer({ videoUrl, label }: { videoUrl: string; label: string }) {
+  const styles = useStyles();
+  const player = useVideoPlayer(videoUrl, (p) => {
+    p.loop = false;
+  });
+
+  return (
+    <View style={styles.videoWrap} testID="lesson-video">
+      <VideoView player={player} style={styles.video} contentFit="contain" />
+      <PrimaryButton
+        label={label}
+        icon="play"
+        variant="secondary"
+        testID="lesson-video-play"
+        onPress={() => player.play()}
+      />
+    </View>
+  );
+}
+
 export default function LessonScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { t, lang, isRTL } = useI18n();
@@ -62,12 +82,6 @@ export default function LessonScreen() {
       toast(`${t("completed_label")} · +${res.points_earned} ${t("points_earned")}`, "success");
     },
     onError: () => toast(t("error_generic"), "error"),
-  });
-
-  const player = useVideoPlayer(lesson.data?.video_url ?? "", (p) => {
-    if (lesson.data?.video_url) {
-      p.loop = false;
-    }
   });
 
   const pages: Page[] = useMemo(() => lesson.data?.book_pages ?? [], [lesson.data]);
@@ -163,16 +177,7 @@ export default function LessonScreen() {
 
           {/* Video player */}
           {data.type === "video" && data.video_url ? (
-            <View style={styles.videoWrap} testID="lesson-video">
-              <VideoView player={player} style={styles.video} contentFit="contain" />
-              <PrimaryButton
-                label={t("watch_video")}
-                icon="play"
-                variant="secondary"
-                testID="lesson-video-play"
-                onPress={() => player.play()}
-              />
-            </View>
+            <LessonVideoPlayer videoUrl={data.video_url} label={t("watch_video")} />
           ) : null}
 
           {/* Presentation pager */}
