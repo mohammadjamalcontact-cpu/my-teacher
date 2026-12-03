@@ -7,6 +7,20 @@ import pytest
 import llm_resilient
 
 
+class FakeTextDelta:
+    def __init__(self, content):
+        self.content = content
+
+
+class FakeUserMessage:
+    def __init__(self, text):
+        self.text = text
+
+
+class FakeStreamDone:
+    pass
+
+
 class UsageCollection:
     def __init__(self):
         self.count = 0
@@ -40,6 +54,13 @@ def make_complete_chat(callback, attempts):
 def install_usage_collection(monkeypatch):
     monkeypatch.setattr(llm_resilient, "_usage_collection", UsageCollection())
     monkeypatch.delenv("LLM_DAILY_SOFT_LIMIT", raising=False)
+
+
+@pytest.fixture(autouse=True)
+def install_provider_message_types(monkeypatch):
+    monkeypatch.setattr(llm_resilient, "TextDelta", FakeTextDelta)
+    monkeypatch.setattr(llm_resilient, "UserMessage", FakeUserMessage)
+    monkeypatch.setattr(llm_resilient, "StreamDone", FakeStreamDone)
 
 
 def disable_omniroute(monkeypatch, tmp_path):
@@ -146,6 +167,45 @@ def test_complete_does_not_retry_401(monkeypatch, tmp_path):
         asyncio.run(llm_resilient.complete_text("prompt", "system"))
 
     assert attempts["count"] == 1
+
+
+def test_complete_uses_omniroute_when_emergent_integration_is_missing(monkeypatch, tmp_path):
+    install_usage_collection(monkeypatch)
+    configure_omniroute(monkeypatch, tmp_path)
+    monkeypatch.setattr(llm_resilient, "LlmChat", None)
+
+    class FakeResponse:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"choices": [{"message": {"content": "gateway answer"}}]}
+
+    class FakeClient:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def post(self, url, headers, json):
+            assert url == "https://gateway.test/v1/chat/completions"
+            return FakeResponse()
+
+    monkeypatch.setattr(llm_resilient.httpx, "AsyncClient", lambda timeout: FakeClient())
+
+    result = asyncio.run(llm_resilient.complete_text("prompt", "system"))
+
+    assert result == "gateway answer"
+
+
+def test_complete_reports_unconfigured_ai_when_integrations_are_missing(monkeypatch, tmp_path):
+    install_usage_collection(monkeypatch)
+    disable_omniroute(monkeypatch, tmp_path)
+    monkeypatch.setattr(llm_resilient, "LlmChat", None)
+
+    with pytest.raises(RuntimeError, match="no AI provider is configured"):
+        asyncio.run(llm_resilient.complete_text("prompt", "system"))
 
 
 def test_daily_soft_limit_routes_new_requests_to_omniroute_first(monkeypatch, tmp_path):

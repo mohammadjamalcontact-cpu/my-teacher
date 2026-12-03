@@ -29,7 +29,13 @@ from motor.motor_asyncio import AsyncIOMotorClient
 from pymongo import ASCENDING, DESCENDING, IndexModel
 from pydantic import BaseModel, EmailStr, Field
 
-from emergentintegrations.llm.openai import OpenAISpeechToText
+try:
+    from emergentintegrations.llm.openai import OpenAISpeechToText
+except ModuleNotFoundError as exc:
+    if exc.name != "emergentintegrations":
+        raise
+    OpenAISpeechToText = None
+
 from llm_resilient import complete_text, configure_usage_collection, stream_tutor
 
 from models import (
@@ -695,6 +701,9 @@ async def pronunciation_attempt(
     audio: UploadFile = File(...),
     user: dict = Depends(get_current_user),
 ):
+    if OpenAISpeechToText is None:
+        raise HTTPException(status_code=503, detail="Speech recognition is not configured on this server")
+
     phrase = await db.pronunciation_phrases.find_one({"phrase_id": phrase_id}, {"_id": 0})
     if not phrase:
         raise HTTPException(status_code=404, detail="Phrase not found")

@@ -12,8 +12,17 @@ from typing import Any, AsyncIterator, Awaitable, Callable, Dict, List, Optional
 
 import httpx
 from dotenv import dotenv_values
-from emergentintegrations.llm.chat import LlmChat, StreamDone, TextDelta, UserMessage
 from pymongo import ReturnDocument
+
+try:
+    from emergentintegrations.llm.chat import LlmChat, StreamDone, TextDelta, UserMessage
+except ModuleNotFoundError as exc:
+    if exc.name != "emergentintegrations":
+        raise
+    LlmChat = None
+    StreamDone = None
+    TextDelta = None
+    UserMessage = None
 
 logger = logging.getLogger(__name__)
 ENV_PATH = Path(__file__).with_name(".env")
@@ -253,6 +262,17 @@ async def _omniroute_stream(
 async def complete_text(prompt: str, system: str, timeout: float = 20) -> str:
     count, prefer_omniroute = await _record_daily_request()
     config = _omniroute_config()
+    if LlmChat is None:
+        if not config:
+            raise RuntimeError("AI features are unavailable because no AI provider is configured")
+        text = await _with_retries(
+            "omniroute",
+            lambda: _omniroute_complete(prompt, system, config, timeout),
+            timeout,
+        )
+        logger.info("LLM provider=omniroute answered requests_today=%s", count)
+        return text
+
     try_omniroute_first = bool(config and prefer_omniroute)
 
     if try_omniroute_first:
@@ -293,6 +313,18 @@ async def complete_text(prompt: str, system: str, timeout: float = 20) -> str:
 async def stream_tutor(messages: List[Dict[str, str]], system: str) -> AsyncIterator[str]:
     count, prefer_omniroute = await _record_daily_request()
     config = _omniroute_config()
+    if LlmChat is None:
+        if not config:
+            raise RuntimeError("AI features are unavailable because no AI provider is configured")
+        async for delta in _with_stream_retries(
+            "omniroute",
+            lambda: _omniroute_stream(messages, system, config),
+            STREAM_TIMEOUT_SECONDS,
+        ):
+            yield delta
+        logger.info("LLM provider=omniroute answered requests_today=%s", count)
+        return
+
     try_omniroute_first = bool(config and prefer_omniroute)
     omniroute_attempted = False
 

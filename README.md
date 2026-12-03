@@ -75,6 +75,12 @@ work, but those AI features remain unavailable. Set optional `ADMIN_EMAIL` and
 `ADMIN_PASSWORD` in Render before the database's first startup if you need the
 seeded admin account.
 
+The Emergent-specific `emergentintegrations` package is not available from the
+public package index used by Render. It is optional for the backend to start, so
+email/password signup can work without it. AI tutor responses can use the
+configured OmniRoute provider; speech-to-text remains unavailable unless the
+Emergent integration is installed.
+
 ## Backend
 
 FastAPI, async throughout. The venv is `/root/.venv` (`python` on PATH);
