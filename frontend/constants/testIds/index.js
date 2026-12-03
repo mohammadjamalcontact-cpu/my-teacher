@@ -4,7 +4,7 @@
 //
 // Structure: each feature lives in its own file (auth.js, cart.js, ...) and
 // is re-exported from here, so consumers can do a single import like
-// `import { LOGIN, CART } from '../constants/testIds'`.
+// `import { LOGIN, REGISTER } from '@/constants/testIds'`.
 //
 // Adding a new feature:
 //   1. Create constants/testIds/<feature>.js

@@ -151,6 +151,12 @@ async def health():
     return {"status": "ok"}
 
 
+@app.get("/api", include_in_schema=False)
+@app.get("/api/", include_in_schema=False)
+async def api_root():
+    return {"status": "ok"}
+
+
 # ------------------------------------------------------------------ helpers
 
 
