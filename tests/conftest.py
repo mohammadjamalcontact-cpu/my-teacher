@@ -27,10 +27,12 @@ if importlib.util.find_spec("emergentintegrations") is None:
         pass
 
     class TextDelta:
-        pass
+        def __init__(self, content):
+            self.content = content
 
     class UserMessage:
-        pass
+        def __init__(self, text):
+            self.text = text
 
     class OpenAISpeechToText:
         pass

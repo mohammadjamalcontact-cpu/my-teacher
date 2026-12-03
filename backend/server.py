@@ -29,8 +29,8 @@ from motor.motor_asyncio import AsyncIOMotorClient
 from pymongo import ASCENDING, DESCENDING, IndexModel
 from pydantic import BaseModel, EmailStr, Field
 
-from emergentintegrations.llm.chat import LlmChat, StreamDone, TextDelta, UserMessage
 from emergentintegrations.llm.openai import OpenAISpeechToText
+from llm_resilient import complete_text, configure_usage_collection, stream_tutor
 
 from models import (
     BaseDocument,
@@ -56,12 +56,10 @@ DB_NAME = os.environ["DB_NAME"]
 JWT_SECRET = os.environ["JWT_SECRET"]
 EMERGENT_LLM_KEY = os.environ["EMERGENT_LLM_KEY"]
 
-TUTOR_MODEL = ("openai", "gpt-5.6-terra")
-FEEDBACK_MODEL = ("openai", "gpt-5.4-mini")
-
 mongo_url = MONGO_URL
 client = AsyncIOMotorClient(mongo_url)
 db = client[DB_NAME]
+configure_usage_collection(db.llm_usage)
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(name)s - %(levelname)s - %(message)s")
 logger = logging.getLogger(__name__)
@@ -657,18 +655,16 @@ async def pronunciation_feedback(target: str, transcript: str, score: int, lang:
         f"Respond in {language} only. Plain text, no formatting."
     )
     try:
-        chat = LlmChat(
-            api_key=EMERGENT_LLM_KEY,
-            session_id=f"pron-{uuid.uuid4().hex[:8]}",
-            system_message="You are a friendly pronunciation coach for students. Be brief, warm and specific.",
-        ).with_model(*FEEDBACK_MODEL)
-        resp = await asyncio.wait_for(chat.send_message(UserMessage(text=prompt)), timeout=20)
-        text = resp.content if hasattr(resp, "content") else str(resp)
+        text = await complete_text(
+            prompt,
+            "You are a friendly pronunciation coach for students. Be brief, warm and specific.",
+            timeout=20,
+        )
         text = (text or "").strip()
         if text:
             return text
     except Exception as exc:
-        logger.warning("pronunciation feedback failed: %s", exc)
+        logger.warning("pronunciation feedback failed (%s)", type(exc).__name__)
     return (
         "Good effort! Try again a little slower and focus on each syllable."
         if lang == "en"
@@ -839,26 +835,17 @@ async def tutor_send(chat_id: str, input: TutorSendInput, user: dict = Depends(g
         await db.tutor_chats.update_one({"chat_id": chat_id}, {"$set": {"title": input.text[:40]}})
 
     history = await db.tutor_messages.find({"chat_id": chat_id}, {"_id": 0}).sort("seq", 1).to_list(60)
-    msgs: List[Dict[str, Any]] = [{"role": "system", "content": tutor_system_prompt(user, input.lang)}]
-    msgs += [{"role": m["role"], "content": m["text"]} for m in history[:-1]]
+    system = tutor_system_prompt(user, input.lang)
+    msgs: List[Dict[str, Any]] = [{"role": m["role"], "content": m["text"]} for m in history]
 
     async def event_stream():
         full: List[str] = []
         try:
-            llm = LlmChat(
-                api_key=EMERGENT_LLM_KEY,
-                session_id=f"tutor-{chat_id}",
-                system_message=tutor_system_prompt(user, input.lang),
-                initial_messages=msgs,
-            ).with_model(*TUTOR_MODEL)
-            async for event in llm.stream_message(UserMessage(text=input.text)):
-                if isinstance(event, TextDelta):
-                    full.append(event.content)
-                    yield f"data: {json.dumps({'type': 'delta', 'text': event.content})}\n\n"
-                elif isinstance(event, StreamDone):
-                    break
+            async for delta in stream_tutor(msgs, system):
+                full.append(delta)
+                yield f"data: {json.dumps({'type': 'delta', 'text': delta})}\n\n"
         except Exception as exc:
-            logger.error("tutor stream failed: %s", exc)
+            logger.error("tutor stream failed (%s)", type(exc).__name__)
             yield f"data: {json.dumps({'type': 'error', 'message': 'The tutor is unavailable right now, please try again'})}\n\n"
             return
         text = "".join(full).strip()
