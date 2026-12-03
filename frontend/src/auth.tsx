@@ -8,7 +8,7 @@ export type AuthUser = {
   user_id: string;
   name: string;
   email: string;
-  role: "student" | "admin";
+  role: "student" | "teacher" | "admin";
   level: "school" | "university";
   language: "en" | "ar";
   points: number;

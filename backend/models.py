@@ -56,7 +56,7 @@ class UserDoc(BaseDocument):
     email: str
     password_hash: Optional[str] = None
     provider: str = "password"  # password | google
-    role: str = "student"  # student | admin
+    role: str = "student"  # student | teacher | admin
     level: str = "school"  # school | university
     language: str = "en"  # en | ar
     points: int = 0
@@ -94,6 +94,7 @@ class Slide(BaseDocument):
 
 class LessonDoc(BaseDocument):
     lesson_id: str
+    owner_id: Optional[str] = None
     type: str  # book | video | presentation
     level: str  # school | university
     subject: str

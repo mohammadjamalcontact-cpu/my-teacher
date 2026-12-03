@@ -133,6 +133,15 @@ export default function ProfileScreen() {
             onPress={() => router.push("/admin")}
           />
         ) : null}
+        {user.role === "teacher" ? (
+          <PrimaryButton
+            label={t("teacher_area")}
+            icon="school"
+            variant="secondary"
+            testID="profile-teacher-button"
+            onPress={() => router.push("/teacher")}
+          />
+        ) : null}
 
         <PrimaryButton label={t("sign_out")} icon="log-out" variant="outline" testID="profile-signout-button" onPress={signOut} />
 

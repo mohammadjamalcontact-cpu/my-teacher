@@ -16,7 +16,7 @@ from collections import deque
 from contextlib import suppress
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Deque, Dict, List, Optional
+from typing import Any, Deque, Dict, List, Literal, Optional
 
 import bcrypt
 import httpx
@@ -76,6 +76,7 @@ INDEXES: Dict[str, List[IndexModel]] = {
     ],
     "lessons": [
         IndexModel([("lesson_id", ASCENDING)], name="lesson_id", unique=True),
+        IndexModel([("owner_id", ASCENDING), ("created_at", DESCENDING)], name="owner_created"),
         IndexModel([("level", ASCENDING), ("type", ASCENDING)], name="level_type"),
         IndexModel([("subject", ASCENDING)], name="subject"),
     ],
@@ -181,11 +182,12 @@ def create_token(user_id: str) -> str:
 
 
 def public_user(user: dict) -> dict:
+    role = user.get("role", "student")
     return {
         "user_id": user["user_id"],
         "name": user["name"],
         "email": user["email"],
-        "role": user.get("role", "student"),
+        "role": role if role in ("student", "teacher", "admin") else "student",
         "level": user.get("level", "school"),
         "language": user.get("language", "en"),
         "points": user.get("points", 0),
@@ -222,6 +224,12 @@ async def get_current_user(request: Request) -> dict:
 async def require_admin(user: dict = Depends(get_current_user)) -> dict:
     if user.get("role") != "admin":
         raise HTTPException(status_code=403, detail="Admin only")
+    return user
+
+
+async def require_teacher(user: dict = Depends(get_current_user)) -> dict:
+    if user.get("role") not in ("teacher", "admin"):
+        raise HTTPException(status_code=403, detail="Teacher only")
     return user
 
 
@@ -266,6 +274,7 @@ class RegisterInput(BaseModel):
     password: str = Field(min_length=6, max_length=128)
     level: str = "school"
     language: str = "en"
+    role: str = "student"
 
 
 class LoginInput(BaseModel):
@@ -303,6 +312,7 @@ async def register(input: RegisterInput):
         email=email,
         password_hash=hash_password(input.password),
         provider="password",
+        role="teacher" if input.role == "teacher" else "student",
         level=input.level if input.level in ("school", "university") else "school",
         language=input.language if input.language in ("en", "ar") else "en",
         points=0,
@@ -967,20 +977,20 @@ async def admin_users(q: str = "", admin: dict = Depends(require_admin)):
 
 
 class AdminUserUpdate(BaseModel):
-    role: Optional[str] = None
+    role: Optional[Literal["student", "teacher", "admin"]] = None
     banned: Optional[bool] = None
 
 
 @app.patch("/api/admin/users/{user_id}")
 async def admin_update_user(user_id: str, input: AdminUserUpdate, admin: dict = Depends(require_admin)):
     updates: Dict[str, Any] = {}
-    if input.role in ("student", "admin"):
+    if input.role in ("student", "teacher", "admin"):
         updates["role"] = input.role
     if input.banned is not None:
         updates["banned"] = input.banned
     if not updates:
         raise HTTPException(status_code=400, detail="Nothing to update")
-    if admin["user_id"] == user_id and input.role == "student":
+    if admin["user_id"] == user_id and input.role and input.role != "admin":
         raise HTTPException(status_code=400, detail="You cannot remove your own admin role")
     await db.users.update_one({"user_id": user_id}, {"$set": updates})
     fresh = await db.users.find_one({"user_id": user_id}, {"_id": 0})
@@ -1086,6 +1096,126 @@ async def admin_patch_lesson(lesson_id: str, input: LessonPatchInput, admin: dic
 @app.delete("/api/admin/lessons/{lesson_id}")
 async def admin_delete_lesson(lesson_id: str, admin: dict = Depends(require_admin)):
     await db.lessons.update_one({"lesson_id": lesson_id}, {"$set": {"deleted_at": datetime.now(timezone.utc)}})
+    return {"ok": True}
+
+
+class TeacherLessonPatchInput(BaseModel):
+    type: Optional[str] = None
+    level: Optional[str] = None
+    subject: Optional[str] = Field(default=None, min_length=1, max_length=40)
+    title_en: Optional[str] = Field(default=None, min_length=1, max_length=120)
+    title_ar: Optional[str] = Field(default=None, max_length=120)
+    description_en: Optional[str] = Field(default=None, max_length=400)
+    description_ar: Optional[str] = Field(default=None, max_length=400)
+    video_url: Optional[str] = Field(default=None, max_length=500)
+    body_en: Optional[str] = None
+    body_ar: Optional[str] = None
+    published: Optional[bool] = None
+
+
+def teacher_lesson_filter(lesson_id: str, teacher: dict) -> dict:
+    query = {"lesson_id": lesson_id, "deleted_at": None}
+    if teacher.get("role") != "admin":
+        query["owner_id"] = teacher["user_id"]
+    return query
+
+
+@app.get("/api/teacher/lessons")
+async def teacher_lessons(teacher: dict = Depends(require_teacher)):
+    query = {"deleted_at": None}
+    if teacher.get("role") != "admin":
+        query["owner_id"] = teacher["user_id"]
+    docs = await db.lessons.find(query, {"_id": 0}).sort("created_at", -1).to_list(200)
+    return {"lessons": serialize(docs)}
+
+
+@app.get("/api/teacher/lessons/{lesson_id}")
+async def teacher_get_lesson(lesson_id: str, teacher: dict = Depends(require_teacher)):
+    lesson = await db.lessons.find_one(teacher_lesson_filter(lesson_id, teacher), {"_id": 0})
+    if not lesson:
+        raise HTTPException(status_code=404, detail="Lesson not found")
+    return serialize(lesson)
+
+
+@app.post("/api/teacher/lessons")
+async def teacher_create_lesson(input: LessonUpsertInput, teacher: dict = Depends(require_teacher)):
+    if input.type not in ("book", "video", "presentation"):
+        raise HTTPException(status_code=400, detail="Invalid lesson type")
+    if input.level not in ("school", "university"):
+        raise HTTPException(status_code=400, detail="Invalid level")
+    lesson = LessonDoc(
+        lesson_id=f"les_{uuid.uuid4().hex[:10]}",
+        owner_id=teacher["user_id"] if teacher.get("role") == "teacher" else None,
+        type=input.type,
+        level=input.level,
+        subject=input.subject.strip(),
+        title_en=input.title_en.strip(),
+        title_ar=input.title_ar.strip() or input.title_en.strip(),
+        description_en=input.description_en,
+        description_ar=input.description_ar,
+        video_url=input.video_url if input.type == "video" else None,
+        thumbnail_url="https://images.unsplash.com/photo-1497633762265-9d179a990aa6?auto=format&fit=crop&w=800&q=80",
+        book_pages=parse_book_pages(input.body_en, input.body_ar) if input.type == "book" else [],
+        slides=parse_slides(input.body_en, input.body_ar) if input.type == "presentation" else [],
+        published=False,
+    )
+    await db.lessons.insert_one(lesson.to_mongo())
+    return serialize(lesson.to_mongo())
+
+
+@app.patch("/api/teacher/lessons/{lesson_id}")
+async def teacher_patch_lesson(
+    lesson_id: str,
+    input: TeacherLessonPatchInput,
+    teacher: dict = Depends(require_teacher),
+):
+    lesson = await db.lessons.find_one(teacher_lesson_filter(lesson_id, teacher), {"_id": 0})
+    if not lesson:
+        raise HTTPException(status_code=404, detail="Lesson not found")
+
+    values = input.model_dump(exclude_unset=True)
+    requested_published = values.pop("published", None)
+    if teacher.get("role") != "admin" and requested_published is True:
+        raise HTTPException(status_code=403, detail="Teachers cannot publish lessons")
+    if values.get("type") is not None and values["type"] not in ("book", "video", "presentation"):
+        raise HTTPException(status_code=400, detail="Invalid lesson type")
+    if values.get("level") is not None and values["level"] not in ("school", "university"):
+        raise HTTPException(status_code=400, detail="Invalid level")
+
+    updates = {key: value for key, value in values.items() if key not in ("body_en", "body_ar") and value is not None}
+    lesson_type = values.get("type", lesson["type"])
+    if "body_en" in values or "body_ar" in values:
+        body_en = values.get("body_en", "")
+        body_ar = values.get("body_ar", "")
+        if lesson_type == "book":
+            updates["book_pages"] = parse_book_pages(body_en, body_ar)
+        elif lesson_type == "presentation":
+            updates["slides"] = parse_slides(body_en, body_ar)
+    if teacher.get("role") != "admin":
+        if requested_published is False:
+            updates["published"] = False
+        if updates and lesson.get("published"):
+            updates["published"] = False
+    elif requested_published is not None:
+        updates["published"] = requested_published
+    if not updates:
+        raise HTTPException(status_code=400, detail="Nothing to update")
+
+    await db.lessons.update_one(teacher_lesson_filter(lesson_id, teacher), {"$set": updates})
+    updated = await db.lessons.find_one(teacher_lesson_filter(lesson_id, teacher), {"_id": 0})
+    if not updated:
+        raise HTTPException(status_code=404, detail="Lesson not found")
+    return serialize(updated)
+
+
+@app.delete("/api/teacher/lessons/{lesson_id}")
+async def teacher_delete_lesson(lesson_id: str, teacher: dict = Depends(require_teacher)):
+    result = await db.lessons.update_one(
+        teacher_lesson_filter(lesson_id, teacher),
+        {"$set": {"deleted_at": datetime.now(timezone.utc)}},
+    )
+    if not result.matched_count:
+        raise HTTPException(status_code=404, detail="Lesson not found")
     return {"ok": True}
 
 

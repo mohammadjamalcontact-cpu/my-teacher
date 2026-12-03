@@ -32,6 +32,7 @@ export function AuthScreen() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [level, setLevel] = useState<"school" | "university">("school");
+  const [role, setRole] = useState<"student" | "teacher">("student");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [googleLoading, setGoogleLoading] = useState(false);
@@ -137,7 +138,7 @@ export function AuthScreen() {
       } else {
         const res = await api<{ token: string; user: AuthUser }>("/auth/register", {
           method: "POST",
-          body: { name: name.trim(), email: email.trim(), password, level, language: lang },
+          body: { name: name.trim(), email: email.trim(), password, level, language: lang, role },
           auth: false,
         });
         await setToken(res.token);
@@ -243,25 +244,44 @@ export function AuthScreen() {
           />
 
           {mode === "signup" ? (
-            <View style={{ gap: spacing.sm }}>
-              <Text style={[styles.fieldLabel, txtAlign(isRTL)]}>{t("level_label")}</Text>
-              <View style={[{ gap: spacing.sm }, row(isRTL)]}>
-                <Pressable
-                  testID="auth-level-school"
-                  onPress={() => setLevel("school")}
-                  style={[styles.levelChip, level === "school" && styles.levelChipActive]}
-                >
-                  <Ionicons name="school" size={16} color={level === "school" ? colors.onBrandPrimary : colors.onSurfaceTertiary} />
-                  <Text style={[styles.levelText, level === "school" && styles.levelTextActive]}>{t("school")}</Text>
-                </Pressable>
-                <Pressable
-                  testID="auth-level-university"
-                  onPress={() => setLevel("university")}
-                  style={[styles.levelChip, level === "university" && styles.levelChipActive]}
-                >
-                  <Ionicons name="library" size={16} color={level === "university" ? colors.onBrandPrimary : colors.onSurfaceTertiary} />
-                  <Text style={[styles.levelText, level === "university" && styles.levelTextActive]}>{t("university")}</Text>
-                </Pressable>
+            <View style={{ gap: spacing.md }}>
+              <View style={{ gap: spacing.sm }}>
+                <Text style={[styles.fieldLabel, txtAlign(isRTL)]}>{t("signup_role_label")}</Text>
+                <View style={[{ gap: spacing.sm }, row(isRTL)]}>
+                  {(["student", "teacher"] as const).map((signupRole) => (
+                    <Pressable
+                      key={signupRole}
+                      testID={`auth-role-${signupRole}`}
+                      onPress={() => setRole(signupRole)}
+                      style={[styles.levelChip, role === signupRole && styles.levelChipActive]}
+                    >
+                      <Text style={[styles.levelText, role === signupRole && styles.levelTextActive]}>
+                        {t(signupRole === "student" ? "signup_student" : "signup_teacher")}
+                      </Text>
+                    </Pressable>
+                  ))}
+                </View>
+              </View>
+              <View style={{ gap: spacing.sm }}>
+                <Text style={[styles.fieldLabel, txtAlign(isRTL)]}>{t("level_label")}</Text>
+                <View style={[{ gap: spacing.sm }, row(isRTL)]}>
+                  <Pressable
+                    testID="auth-level-school"
+                    onPress={() => setLevel("school")}
+                    style={[styles.levelChip, level === "school" && styles.levelChipActive]}
+                  >
+                    <Ionicons name="school" size={16} color={level === "school" ? colors.onBrandPrimary : colors.onSurfaceTertiary} />
+                    <Text style={[styles.levelText, level === "school" && styles.levelTextActive]}>{t("school")}</Text>
+                  </Pressable>
+                  <Pressable
+                    testID="auth-level-university"
+                    onPress={() => setLevel("university")}
+                    style={[styles.levelChip, level === "university" && styles.levelChipActive]}
+                  >
+                    <Ionicons name="library" size={16} color={level === "university" ? colors.onBrandPrimary : colors.onSurfaceTertiary} />
+                    <Text style={[styles.levelText, level === "university" && styles.levelTextActive]}>{t("university")}</Text>
+                  </Pressable>
+                </View>
               </View>
             </View>
           ) : null}

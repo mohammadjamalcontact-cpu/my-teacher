@@ -6,17 +6,17 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { KeyboardAvoidingView, Modal, Platform, Pressable, ScrollView, Switch, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import { KeyboardAwareScrollView } from "react-native-keyboard-controller";
 
 import { api } from "@/src/api";
 import { useAuth } from "@/src/auth";
+import { AddLessonForm } from "@/src/components/AddLessonForm";
 import { Chip, EmptyState, Field, PrimaryButton, SkeletonCard } from "@/src/components/ui";
 import { row, txtAlign, useI18n } from "@/src/i18n";
 import { useToast } from "@/src/toast";
 import { makeStyles, radius, spacing, useTheme } from "@/src/theme";
 
 type Stats = { students: number; admins: number; lessons: number; quizzes_completed: number; avg_quiz_score: number; tutor_chats: number };
-type AdminUser = { user_id: string; name: string; email: string; role: string; level: string; points: number; streak_count: number; banned: boolean };
+type AdminUser = { user_id: string; name: string; email: string; role: "student" | "teacher" | "admin"; level: string; points: number; streak_count: number; banned: boolean };
 type AdminLesson = { lesson_id: string; type: string; level: string; subject: string; title_en: string; title_ar: string; published: boolean };
 
 type Tab = "users" | "content" | "broadcast";
@@ -125,13 +125,18 @@ export default function AdminScreen() {
                     </Text>
                   </View>
                   <View style={{ gap: spacing.sm }}>
-                    <PrimaryButton
-                      label={u.role === "admin" ? t("make_student") : t("make_admin")}
-                      variant="outline"
-                      testID={`admin-user-role-${u.user_id}`}
-                      onPress={() => updateUser.mutate({ user_id: u.user_id, role: u.role === "admin" ? "student" : "admin" })}
-                      style={{ minHeight: 36, height: 36, paddingHorizontal: 12 }}
-                    />
+                    {(["student", "teacher", "admin"] as const)
+                      .filter((role) => role !== u.role)
+                      .map((role) => (
+                        <PrimaryButton
+                          key={role}
+                          label={t(`make_${role}`)}
+                          variant="outline"
+                          testID={`admin-user-role-${u.user_id}-${role}`}
+                          onPress={() => updateUser.mutate({ user_id: u.user_id, role })}
+                          style={{ minHeight: 36, height: 36, paddingHorizontal: 12 }}
+                        />
+                      ))}
                     <PrimaryButton
                       label={u.banned ? t("unban") : t("ban")}
                       variant={u.banned ? "secondary" : "danger"}
@@ -188,11 +193,17 @@ export default function AdminScreen() {
       <Modal visible={showAdd} animationType="slide" presentationStyle="pageSheet">
         <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : "height"} style={{ flex: 1, backgroundColor: colors.surface }}>
           <AddLessonForm
+            title={t("add_lesson")}
+            testIDPrefix="admin-form"
+            formTestID="admin-add-lesson-form"
             onCancel={() => setShowAdd(false)}
             onSaved={() => {
               setShowAdd(false);
               toast(t("lesson_created"), "success");
               invalidate();
+            }}
+            onSave={async (form) => {
+              await api("/admin/lessons", { method: "POST", body: form });
             }}
           />
         </KeyboardAvoidingView>
@@ -237,93 +248,6 @@ function BroadcastForm({ onSent }: { onSent: () => void }) {
       <Field label={t("f_desc_ar")} testID="broadcast-body-ar" value={bodyAr} onChangeText={setBodyAr} multiline />
       <PrimaryButton label={t("send_notif")} icon="send" onPress={send} loading={saving} testID="broadcast-send-button" />
     </View>
-  );
-}
-
-function AddLessonForm({ onCancel, onSaved }: { onCancel: () => void; onSaved: () => void }) {
-  const { t, isRTL } = useI18n();
-  const { colors } = useTheme();
-  const styles = useStyles();
-  const insets = useSafeAreaInsets();
-  const [saving, setSaving] = useState(false);
-  const [error, setError] = useState("");
-  const [form, setForm] = useState({
-    type: "book",
-    level: "school",
-    subject: "",
-    title_en: "",
-    title_ar: "",
-    description_en: "",
-    description_ar: "",
-    video_url: "",
-    body_en: "",
-    body_ar: "",
-  });
-  const set = (k: keyof typeof form) => (v: string) => setForm((f) => ({ ...f, [k]: v }));
-
-  const save = async () => {
-    if (!form.title_en.trim() || !form.subject.trim()) {
-      setError(t("error_generic"));
-      return;
-    }
-    setSaving(true);
-    setError("");
-    try {
-      await api("/admin/lessons", { method: "POST", body: form });
-      onSaved();
-    } catch (e: any) {
-      setError(e?.message ?? t("error_generic"));
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  const hint = form.type === "presentation" ? t("hint_slides") : t("hint_book");
-
-  return (
-    <KeyboardAwareScrollView
-      contentContainerStyle={{ paddingTop: insets.top + spacing.md, paddingHorizontal: spacing.lg, paddingBottom: spacing.xxl, gap: spacing.md }}
-      bottomOffset={24}
-      testID="admin-add-lesson-form"
-    >
-      <Text style={[styles.title, txtAlign(isRTL)]}>{t("add_lesson")}</Text>
-
-      <View style={{ gap: spacing.sm }}>
-        <Text style={[styles.sectionLabel, txtAlign(isRTL)]}>{t("f_type")}</Text>
-        <View style={[row(isRTL), { gap: spacing.sm }]}>
-          {["book", "video", "presentation"].map((ty) => (
-            <Chip key={ty} label={t(ty === "book" ? "books" : ty === "video" ? "videos" : "presentations")} selected={form.type === ty} testID={`admin-form-type-${ty}`} onPress={() => set("type")(ty)} />
-          ))}
-        </View>
-        <Text style={[styles.sectionLabel, txtAlign(isRTL)]}>{t("f_level")}</Text>
-        <View style={[row(isRTL), { gap: spacing.sm }]}>
-          {["school", "university"].map((lv) => (
-            <Chip key={lv} label={t(lv)} selected={form.level === lv} testID={`admin-form-level-${lv}`} onPress={() => set("level")(lv)} />
-          ))}
-        </View>
-      </View>
-
-      <Field label={t("f_subject")} testID="admin-form-subject" value={form.subject} onChangeText={set("subject")} placeholder="Math" />
-      <Field label={t("f_title_en")} testID="admin-form-title-en" value={form.title_en} onChangeText={set("title_en")} />
-      <Field label={t("f_title_ar")} testID="admin-form-title-ar" value={form.title_ar} onChangeText={set("title_ar")} />
-      <Field label={t("f_desc_en")} testID="admin-form-desc-en" value={form.description_en} onChangeText={set("description_en")} multiline />
-      <Field label={t("f_desc_ar")} testID="admin-form-desc-ar" value={form.description_ar} onChangeText={set("description_ar")} multiline />
-      {form.type === "video" ? <Field label={t("f_video_url")} testID="admin-form-video-url" value={form.video_url} onChangeText={set("video_url")} placeholder="https://…mp4" autoCapitalize="none" /> : null}
-      {form.type !== "video" ? (
-        <>
-          <Field label={t("f_body_en")} testID="admin-form-body-en" value={form.body_en} onChangeText={set("body_en")} multiline />
-          <Text style={[styles.hint, txtAlign(isRTL)]}>{hint}</Text>
-          <Field label={t("f_body_ar")} testID="admin-form-body-ar" value={form.body_ar} onChangeText={set("body_ar")} multiline />
-        </>
-      ) : null}
-
-      {error ? <Text style={{ color: colors.error, fontSize: 13 }} testID="admin-form-error">{error}</Text> : null}
-
-      <View style={[row(isRTL), { gap: spacing.sm }]}>
-        <PrimaryButton label={t("cancel")} variant="outline" onPress={onCancel} testID="admin-form-cancel" style={{ flex: 1 }} />
-        <PrimaryButton label={t("save")} onPress={save} loading={saving} testID="admin-form-save" style={{ flex: 1 }} />
-      </View>
-    </KeyboardAwareScrollView>
   );
 }
 

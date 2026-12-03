@@ -115,6 +115,52 @@ def test_register_login_and_me_with_mocked_db(monkeypatch):
         server._login_attempts.clear()
 
 
+def test_registration_allows_teacher_but_never_admin(monkeypatch):
+    users = MemoryCollection()
+    monkeypatch.setattr(server, "db", SimpleNamespace(users=users, notifications=MemoryCollection()))
+
+    teacher = api_request(
+        "POST",
+        "/api/auth/register",
+        json={"name": "Teacher", "email": "teacher-role@example.com", "password": "secret123", "role": "teacher"},
+    )
+    forged_admin = api_request(
+        "POST",
+        "/api/auth/register",
+        json={"name": "Student", "email": "admin-role@example.com", "password": "secret123", "role": "admin"},
+    )
+
+    assert teacher.status_code == 200
+    assert teacher.json()["user"]["role"] == "teacher"
+    assert forged_admin.status_code == 200
+    assert forged_admin.json()["user"]["role"] == "student"
+
+
+def test_admin_can_promote_and_demote_teacher(monkeypatch):
+    teacher = {
+        "user_id": "role_target",
+        "name": "Role Target",
+        "email": "role-target@example.com",
+        "role": "student",
+        "level": "school",
+        "points": 0,
+    }
+    users = MemoryCollection([teacher])
+    monkeypatch.setattr(server, "db", SimpleNamespace(users=users))
+    server.app.dependency_overrides[server.get_current_user] = lambda: {"user_id": "admin", "role": "admin"}
+
+    try:
+        promoted = api_request("PATCH", "/api/admin/users/role_target", json={"role": "teacher"})
+        demoted = api_request("PATCH", "/api/admin/users/role_target", json={"role": "student"})
+    finally:
+        server.app.dependency_overrides.clear()
+
+    assert promoted.status_code == 200
+    assert promoted.json()["role"] == "teacher"
+    assert demoted.status_code == 200
+    assert demoted.json()["role"] == "student"
+
+
 def test_lesson_list_and_completion_award_points_once(monkeypatch):
     today = datetime.now(timezone.utc)
     user = {
@@ -251,6 +297,125 @@ def test_notifications_can_be_marked_read_with_mocked_db(monkeypatch):
     assert notifications.documents[0]["read_by"] == [user["user_id"]]
     assert notifications.documents[1]["read_by"] == [user["user_id"]]
     assert notifications.documents[2]["read_by"] == []
+
+
+@pytest.mark.parametrize(
+    ("method", "path", "body"),
+    [
+        ("GET", "/api/teacher/lessons", None),
+        ("GET", "/api/teacher/lessons/lesson_other", None),
+        (
+            "POST",
+            "/api/teacher/lessons",
+            {"type": "book", "level": "school", "subject": "Science", "title_en": "Lesson"},
+        ),
+        ("PATCH", "/api/teacher/lessons/lesson_other", {"title_en": "Changed"}),
+        ("DELETE", "/api/teacher/lessons/lesson_other", None),
+    ],
+)
+def test_students_get_403_on_teacher_routes(method, path, body):
+    server.app.dependency_overrides[server.get_current_user] = lambda: {"user_id": "student", "role": "student"}
+
+    try:
+        response = api_request(method, path, json=body)
+    finally:
+        server.app.dependency_overrides.clear()
+
+    assert response.status_code == 403
+
+
+def test_teacher_only_reads_and_edits_owned_lessons(monkeypatch):
+    teacher = {"user_id": "teacher_one", "role": "teacher"}
+    lessons = MemoryCollection(
+        [
+            {"lesson_id": "seeded", "deleted_at": None, "published": True},
+            {"lesson_id": "another_teacher", "owner_id": "teacher_two", "deleted_at": None, "published": True},
+            {"lesson_id": "owned", "owner_id": teacher["user_id"], "deleted_at": None, "published": False},
+        ]
+    )
+    monkeypatch.setattr(server, "db", SimpleNamespace(lessons=lessons))
+    server.app.dependency_overrides[server.get_current_user] = lambda: teacher
+
+    try:
+        listed = api_request("GET", "/api/teacher/lessons")
+        seeded = api_request("GET", "/api/teacher/lessons/seeded")
+        edit_seeded = api_request("PATCH", "/api/teacher/lessons/seeded", json={"title_en": "Changed"})
+        other = api_request("GET", "/api/teacher/lessons/another_teacher")
+        edit_other = api_request("PATCH", "/api/teacher/lessons/another_teacher", json={"title_en": "Changed"})
+        delete_other = api_request("DELETE", "/api/teacher/lessons/another_teacher")
+    finally:
+        server.app.dependency_overrides.clear()
+
+    assert [lesson["lesson_id"] for lesson in listed.json()["lessons"]] == ["owned"]
+    assert seeded.status_code == 404
+    assert edit_seeded.status_code == 404
+    assert other.status_code == 404
+    assert edit_other.status_code == 404
+    assert delete_other.status_code == 404
+    assert lessons.documents[1]["published"] is True
+
+
+def test_teacher_lessons_require_admin_approval_and_teacher_cannot_publish(monkeypatch):
+    teacher = {"user_id": "teacher_approval", "role": "teacher"}
+    lessons = MemoryCollection()
+    db = SimpleNamespace(lessons=lessons)
+    monkeypatch.setattr(server, "db", db)
+    server.app.dependency_overrides[server.get_current_user] = lambda: teacher
+
+    payload = {
+        "type": "book",
+        "level": "school",
+        "subject": "Science",
+        "title_en": "Pending lesson",
+        "body_en": "First page\nDetails",
+    }
+    try:
+        created = api_request("POST", "/api/teacher/lessons", json=payload)
+        lesson_id = created.json()["lesson_id"]
+        attempted_publish = api_request(
+            "PATCH",
+            f"/api/teacher/lessons/{lesson_id}",
+            json={"published": True},
+        )
+        public_before_approval = api_request("GET", "/api/lessons")
+    finally:
+        server.app.dependency_overrides.clear()
+
+    assert created.status_code == 200
+    assert created.json()["owner_id"] == teacher["user_id"]
+    assert created.json()["published"] is False
+    assert attempted_publish.status_code == 403
+    assert public_before_approval.json()["lessons"] == []
+
+    server.app.dependency_overrides[server.get_current_user] = lambda: {"user_id": "admin", "role": "admin"}
+    try:
+        admin_lessons = api_request("GET", "/api/admin/lessons")
+        approved = api_request("PATCH", f"/api/admin/lessons/{lesson_id}", json={"published": True})
+    finally:
+        server.app.dependency_overrides.clear()
+    listed_for_approval = next(
+        lesson for lesson in admin_lessons.json()["lessons"] if lesson["lesson_id"] == lesson_id
+    )
+    assert listed_for_approval["published"] is False
+    assert approved.status_code == 200
+    assert approved.json()["published"] is True
+
+    server.app.dependency_overrides[server.get_current_user] = lambda: teacher
+    try:
+        public_after_approval = api_request("GET", "/api/lessons")
+        edited = api_request(
+            "PATCH",
+            f"/api/teacher/lessons/{lesson_id}",
+            json={"title_en": "Revised lesson"},
+        )
+        public_after_teacher_edit = api_request("GET", "/api/lessons")
+    finally:
+        server.app.dependency_overrides.clear()
+
+    assert [lesson["lesson_id"] for lesson in public_after_approval.json()["lessons"]] == [lesson_id]
+    assert edited.status_code == 200
+    assert edited.json()["published"] is False
+    assert public_after_teacher_edit.json()["lessons"] == []
 
 
 @pytest.mark.parametrize(
