@@ -1,6 +1,8 @@
 """Demo content seeding. Runs on startup only when the users collection is empty."""
+import os
 from datetime import timezone
 
+import bcrypt
 from motor.motor_asyncio import AsyncIOMotorDatabase
 
 from models import PhraseDoc, QuizDoc, UserDoc, utcnow
@@ -239,28 +241,34 @@ async def seed(db: AsyncIOMotorDatabase) -> None:
 
     now = utcnow().replace(tzinfo=timezone.utc)
 
-    users = [
-        UserDoc(
+    users = []
+    admin_email = os.getenv("ADMIN_EMAIL", "").strip()
+    admin_password = os.getenv("ADMIN_PASSWORD")
+    if admin_email and admin_password:
+        users.append(UserDoc(
             user_id="admin_001",
             name="StudentHub Admin",
-            email="admin@studenthub.app",
-            password_hash="$2b$12$PLACEHOLDER",
+            email=admin_email.lower(),
+            password_hash=bcrypt.hashpw(admin_password.encode("utf-8"), bcrypt.gensalt()).decode("utf-8"),
             role="admin",
             level="university",
             created_at=now,
-        ),
-        UserDoc(
+        ))
+    if os.getenv("SEED_DEMO", "").strip().lower() == "true":
+        users.append(UserDoc(
             user_id="student_demo",
             name="Demo Student",
             email="student@demo.com",
-            password_hash="$2b$12$PLACEHOLDER",
+            password_hash=None,
             role="student",
             level="school",
             created_at=now,
-        ),
-    ]
+        ))
     for u in users:
         await db.users.insert_one(u.to_mongo())
+
+    if await db.lessons.count_documents({}) > 0:
+        return
 
     for lesson in LESSONS:
         await db.lessons.insert_one({**lesson, "published": True, "created_at": now})

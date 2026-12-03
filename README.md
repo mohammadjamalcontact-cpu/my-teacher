@@ -14,7 +14,7 @@ Versions are not written down here. Every package is at whatever
 expo/
   backend/   FastAPI + motor (async MongoDB) + Pydantic v2 — python, /root/.venv
   frontend/  Expo + expo-router (file-based routes under app/)
-  memory/    test_credentials.md — logins the testing subagent reads
+  memory/    test_credentials.md — neutral test-account configuration (if needed)
   tests/     backend pytest package
 ```
 
@@ -166,8 +166,8 @@ live uvicorn process on `8001`, the same app the preview shows.
 with Playwright at a phone viewport and writes
 `/app/test_reports/iteration_N.json`. It cannot open Expo Go, so native-only
 chrome (native tabs, SF Symbols, permission prompts) is checked by following
-`TEMPLATE.md` §6 to §8, not by screenshot. Give it every login through
-`memory/test_credentials.md`.
+`TEMPLATE.md` §6 to §8, not by screenshot. Supply test accounts through
+environment-specific configuration rather than hardcoded repository values.
 
 ## Pod conventions
 

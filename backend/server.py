@@ -12,10 +12,11 @@ import os
 import re
 import time
 import uuid
+from collections import deque
 from contextlib import suppress
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Deque, Dict, List, Optional
 
 import bcrypt
 import httpx
@@ -111,6 +112,39 @@ INDEXES: Dict[str, List[IndexModel]] = {
 }
 
 app = FastAPI()
+
+LOGIN_RATE_LIMIT = 10
+LOGIN_RATE_WINDOW_SECONDS = 15 * 60
+_login_attempts: Dict[tuple[str, str], Deque[float]] = {}
+_login_attempts_cleanup_at = 0.0
+
+
+def check_login_rate_limit(ip: str, email: str) -> None:
+    global _login_attempts_cleanup_at
+    now = time.monotonic()
+
+    if now - _login_attempts_cleanup_at >= 60:
+        expired_keys = [
+            key
+            for key, attempts in _login_attempts.items()
+            if not attempts or now - attempts[-1] >= LOGIN_RATE_WINDOW_SECONDS
+        ]
+        for key in expired_keys:
+            del _login_attempts[key]
+        _login_attempts_cleanup_at = now
+
+    key = (ip, email.lower())
+    attempts = _login_attempts.get(key)
+    if attempts:
+        while attempts and now - attempts[0] >= LOGIN_RATE_WINDOW_SECONDS:
+            attempts.popleft()
+        if not attempts:
+            del _login_attempts[key]
+
+    attempts = _login_attempts.setdefault(key, deque())
+    if len(attempts) >= LOGIN_RATE_LIMIT:
+        raise HTTPException(status_code=429, detail="Too many login attempts. Please try again later.")
+    attempts.append(now)
 
 
 @app.get("/health", include_in_schema=False)
@@ -285,7 +319,8 @@ async def register(input: RegisterInput):
 
 
 @app.post("/api/auth/login")
-async def login(input: LoginInput):
+async def login(input: LoginInput, request: Request):
+    check_login_rate_limit(request.client.host if request.client else "unknown", input.email)
     user = await db.users.find_one({"email": input.email.lower()}, {"_id": 0})
     if not user or not user.get("password_hash") or not verify_password(input.password, user["password_hash"]):
         raise HTTPException(status_code=401, detail="Incorrect email or password")
@@ -1077,15 +1112,6 @@ async def on_startup():
         await seed(db)
     except Exception:
         logger.exception("seeding failed")
-    # never ship the seed placeholder hashes
-    await db.users.update_one(
-        {"email": "admin@studenthub.app", "password_hash": "$2b$12$PLACEHOLDER"},
-        {"$set": {"password_hash": hash_password("Admin@12345")}},
-    )
-    await db.users.update_one(
-        {"email": "student@demo.com", "password_hash": "$2b$12$PLACEHOLDER"},
-        {"$set": {"password_hash": hash_password("Student@123")}},
-    )
 
 
 @app.on_event("shutdown")
