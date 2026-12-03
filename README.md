@@ -43,6 +43,38 @@ never a relative path. Only `EXPO_PUBLIC_*` names are visible to the app, and
 Metro bakes their values in at bundle time, so a `.env` change takes effect
 only after you restart the Metro program (`expo`).
 
+## Free hosted backend (Render + MongoDB Atlas)
+
+Use this when the Emergent deployment is unavailable. Render runs the existing
+FastAPI backend and MongoDB Atlas stores users and app data. This avoids
+running either service on the development PC.
+
+1. Create a MongoDB Atlas **Free** cluster and a dedicated database user.
+   In Atlas Network Access, allow the Render service to connect. Render's free
+   service does not provide fixed outbound IPs, so an allow-all rule may be
+   needed; protect the database with a unique, strong password.
+2. Push this repository, including `render.yaml`, to a GitHub repository you
+   control. In Render, create a **Blueprint** from that repository and keep the
+   `studenthub-api` service on the **Free** plan.
+3. Set the Blueprint's `MONGO_URL` to the Atlas connection string in Render's
+   environment settings. `DB_NAME` and a generated `JWT_SECRET` are already
+   configured by the Blueprint. Do not put database credentials in frontend
+   environment variables or commit them to the repository.
+4. Wait for the service health check to pass. Copy its `https://...onrender.com`
+   origin into `frontend/.env` as `EXPO_PUBLIC_BACKEND_URL` (no trailing slash
+   and no `/api` suffix), using [frontend/.env.example](./frontend/.env.example)
+   as a template.
+5. Restart Metro and rebuild the Android app so the hosted URL is embedded in
+   its JavaScript bundle. New registrations will then be stored in Atlas.
+
+Render's free web service can sleep after inactivity, so the first request may
+take about a minute to wake it. The free tiers are suitable for testing, not a
+production availability guarantee. The AI tutor and speech features also need
+an AI provider key; without one, account registration and database storage
+work, but those AI features remain unavailable. Set optional `ADMIN_EMAIL` and
+`ADMIN_PASSWORD` in Render before the database's first startup if you need the
+seeded admin account.
+
 ## Backend
 
 FastAPI, async throughout. The venv is `/root/.venv` (`python` on PATH);

@@ -6,7 +6,7 @@ import { Animated, Easing, Linking, Pressable, ScrollView, Text, View } from "re
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AudioModule, RecordingPresets, setAudioModeAsync, useAudioRecorder } from "expo-audio";
 
-import { api, API_URL, getToken } from "@/src/api";
+import { api, apiUrl, getToken } from "@/src/api";
 import { EmptyState, PrimaryButton, SkeletonCard } from "@/src/components/ui";
 import { row, txtAlign, useI18n } from "@/src/i18n";
 import { useToast } from "@/src/toast";
@@ -94,7 +94,7 @@ export default function PronunciationScreen() {
       await setAudioModeAsync({ allowsRecording: false, playsInSilentMode: true });
       setPhase("processing");
       const token = await getToken();
-      const res = await uploadForm(`${API_URL}/pronunciation/attempt`, {
+      const res = await uploadForm(apiUrl("/pronunciation/attempt"), {
         method: "POST",
         fields: { phrase_id: selected.phrase_id, lang: selected.lang },
         files: { audio: { uri: (recorder as any).uri, name: "recording.m4a", mimeType: "audio/m4a" } },

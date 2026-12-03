@@ -4,8 +4,7 @@ import { Platform } from "react-native";
 
 import { storage } from "@/src/utils/storage";
 
-const BASE = process.env.EXPO_PUBLIC_BACKEND_URL ?? "";
-export const API_URL = `${BASE}/api`;
+const BASE = (process.env.EXPO_PUBLIC_BACKEND_URL ?? "").trim().replace(/\/+$/, "");
 export const TOKEN_KEY = "auth_token";
 
 export class ApiError extends Error {
@@ -14,6 +13,16 @@ export class ApiError extends Error {
     super(message);
     this.status = status;
   }
+}
+
+export function apiUrl(path: string): string {
+  if (!BASE) {
+    throw new ApiError(0, "Backend URL is not configured. Set EXPO_PUBLIC_BACKEND_URL.");
+  }
+  if (!/^https?:\/\//i.test(BASE)) {
+    throw new ApiError(0, "Backend URL must be an absolute HTTP(S) URL.");
+  }
+  return `${BASE}/api${path}`;
 }
 
 export async function getToken(): Promise<string> {
@@ -35,6 +44,7 @@ type ApiOptions = {
 };
 
 export async function api<T = any>(path: string, opts: ApiOptions = {}): Promise<T> {
+  const url = apiUrl(path);
   const headers: Record<string, string> = {};
   if (opts.body !== undefined) headers["Content-Type"] = "application/json";
   if (opts.auth !== false) {
@@ -43,7 +53,7 @@ export async function api<T = any>(path: string, opts: ApiOptions = {}): Promise
   }
   let res: Response;
   try {
-    res = await fetch(`${API_URL}${path}`, {
+    res = await fetch(url, {
       method: opts.method ?? "GET",
       headers,
       body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
@@ -64,6 +74,9 @@ export async function api<T = any>(path: string, opts: ApiOptions = {}): Promise
       // keep default message
     }
     throw new ApiError(res.status, message);
+  }
+  if (!res.headers.get("content-type")?.toLowerCase().includes("json")) {
+    throw new ApiError(res.status, "The server returned a non-JSON response. Check EXPO_PUBLIC_BACKEND_URL.");
   }
   return res.json();
 }
@@ -87,13 +100,13 @@ export async function streamTutorMessage(
   const token = await getToken();
   let res: Response;
   try {
-    res = await fetch(`${API_URL}/tutor/chats/${chatId}/messages`, {
+    res = await fetch(apiUrl(`/tutor/chats/${chatId}/messages`), {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
       body: JSON.stringify({ text, lang }),
     });
-  } catch {
-    handlers.onError?.("Cannot reach the tutor. Check your connection");
+  } catch (error) {
+    handlers.onError?.(error instanceof ApiError ? error.message : "Cannot reach the tutor. Check your connection");
     return;
   }
   if (!res.ok || !res.body) {
