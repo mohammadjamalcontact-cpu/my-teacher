@@ -7,6 +7,13 @@ import { storage } from "@/src/utils/storage";
 const BASE = (process.env.EXPO_PUBLIC_BACKEND_URL ?? "").trim().replace(/\/+$/, "");
 export const TOKEN_KEY = "auth_token";
 
+const authExpiredListeners = new Set<() => void>();
+
+export function subscribeToAuthExpiry(listener: () => void): () => void {
+  authExpiredListeners.add(listener);
+  return () => authExpiredListeners.delete(listener);
+}
+
 export class ApiError extends Error {
   status: number;
   constructor(status: number, message: string) {
@@ -63,6 +70,7 @@ export async function api<T = any>(path: string, opts: ApiOptions = {}): Promise
   }
   if (res.status === 401) {
     await clearToken();
+    authExpiredListeners.forEach((listener) => listener());
     throw new ApiError(401, "Please sign in again");
   }
   if (!res.ok) {

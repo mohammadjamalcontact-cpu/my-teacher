@@ -58,8 +58,8 @@ following §6 to §8 exactly.
 - **Backend** (`backend/requirements.txt`): `fastapi`, `uvicorn`, `motor`,
   `pymongo`, `pydantic` v2, `python-dotenv`, `requests`, `pandas`, `numpy`,
   `python-multipart`, `boto3`, `typer`, `emergentintegrations`, `pytest` +
-  `pytest-xdist`, and for auth `pyjwt`, `python-jose`, `passlib`, `bcrypt`,
-  `cryptography`, `email-validator`.
+  `pytest-xdist`, and for auth `passlib`, `bcrypt`, `cryptography`,
+  `email-validator`.
 - **Fonts**: only `assets/fonts/SpaceMono-Regular.ttf`. For a custom font, put
   its `.ttf` under `assets/fonts/` and load it with `useFonts` from
   `expo-font`. Never `@expo-google-fonts/*`.

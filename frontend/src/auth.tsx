@@ -2,7 +2,7 @@
 // decides what renders; sign-in/out only update state here.
 import { createContext, useContext, useEffect, useState, type PropsWithChildren } from "react";
 
-import { api, clearToken, getToken, setToken } from "@/src/api";
+import { api, clearToken, getToken, setToken, subscribeToAuthExpiry } from "@/src/api";
 
 export type AuthUser = {
   user_id: string;
@@ -35,6 +35,15 @@ const AuthContext = createContext<AuthValue>({
 export function AuthProvider({ children }: PropsWithChildren) {
   const [status, setStatus] = useState<AuthStatus>("loading");
   const [user, setUser] = useState<AuthUser | null>(null);
+
+  useEffect(
+    () =>
+      subscribeToAuthExpiry(() => {
+        setUser(null);
+        setStatus("guest");
+      }),
+    [],
+  );
 
   useEffect(() => {
     (async () => {

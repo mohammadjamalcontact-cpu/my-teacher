@@ -57,15 +57,19 @@ running either service on the development PC.
    control. In Render, create a **Blueprint** from that repository and keep the
    `studenthub-api` service on the **Free** plan.
 3. Set the Blueprint's `MONGO_URL` to the Atlas connection string in Render's
-   environment settings. `DB_NAME` and a generated `JWT_SECRET` are already
-   configured by the Blueprint. Do not put database credentials in frontend
-   environment variables or commit them to the repository.
+   environment settings. `DB_NAME` is already configured by the Blueprint. Do
+   not put database credentials in frontend environment variables or commit
+   them to the repository.
 4. Wait for the service health check to pass. Copy its `https://...onrender.com`
    origin into `frontend/.env` as `EXPO_PUBLIC_BACKEND_URL` (no trailing slash
    and no `/api` suffix), using [frontend/.env.example](./frontend/.env.example)
    as a template.
 5. Restart Metro and rebuild the Android app so the hosted URL is embedded in
    its JavaScript bundle. New registrations will then be stored in Atlas.
+
+Authentication uses random, server-tracked 30-day tokens; the database stores
+only token hashes, and logout revokes the current session. The first deployment
+of this change invalidates all existing sessions, so users must sign in again.
 
 For browser-based testing, the backend allows Expo web at `localhost:8081` and
 `127.0.0.1:8081` by default. If you host the web frontend elsewhere, set

@@ -1,7 +1,8 @@
 """Route integration tests backed by in-memory collection fakes, not live MongoDB."""
 
 import asyncio
-from datetime import datetime, timezone
+import hashlib
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import httpx
@@ -26,14 +27,18 @@ class MemoryCursor:
 
 
 class MemoryCollection:
-    def __init__(self, documents=None):
+    def __init__(self, documents=None, indexes=None):
         self.documents = list(documents or [])
+        self.indexes = set(indexes or [])
 
     @classmethod
     def matches(cls, document, query):
         for key, expected in query.items():
             if key == "$or":
                 if not any(cls.matches(document, option) for option in expected):
+                    return False
+            elif isinstance(expected, dict) and "$exists" in expected:
+                if (key in document) != expected["$exists"]:
                     return False
             elif isinstance(expected, dict) and "$in" in expected:
                 if document.get(key) not in expected["$in"]:
@@ -51,6 +56,25 @@ class MemoryCollection:
     async def insert_one(self, document):
         self.documents.append(dict(document))
         return SimpleNamespace(inserted_id=len(self.documents))
+
+    async def delete_one(self, query):
+        for index, document in enumerate(self.documents):
+            if self.matches(document, query):
+                self.documents.pop(index)
+                return SimpleNamespace(deleted_count=1)
+        return SimpleNamespace(deleted_count=0)
+
+    async def delete_many(self, query):
+        remaining = [document for document in self.documents if not self.matches(document, query)]
+        deleted = len(self.documents) - len(remaining)
+        self.documents = remaining
+        return SimpleNamespace(deleted_count=deleted)
+
+    async def index_information(self):
+        return {name: {} for name in self.indexes}
+
+    async def drop_index(self, name):
+        self.indexes.remove(name)
 
     async def update_one(self, query, update):
         document = await self.find_one(query)
@@ -72,6 +96,13 @@ class MemoryCollection:
         return SimpleNamespace(matched_count=matched)
 
 
+class MemoryDatabase(SimpleNamespace):
+    async def list_collection_names(self, filter=None):
+        names = list(vars(self))
+        requested_name = (filter or {}).get("name")
+        return [name for name in names if requested_name is None or name == requested_name]
+
+
 def api_request(method, path, *, json=None, headers=None):
     async def send():
         transport = httpx.ASGITransport(app=server.app)
@@ -84,7 +115,12 @@ def api_request(method, path, *, json=None, headers=None):
 def test_register_login_and_me_with_mocked_db(monkeypatch):
     users = MemoryCollection()
     notifications = MemoryCollection()
-    monkeypatch.setattr(server, "db", SimpleNamespace(users=users, notifications=notifications))
+    sessions = MemoryCollection()
+    monkeypatch.setattr(
+        server,
+        "db",
+        SimpleNamespace(users=users, notifications=notifications, user_sessions=sessions),
+    )
     server._login_attempts.clear()
 
     try:
@@ -99,6 +135,10 @@ def test_register_login_and_me_with_mocked_db(monkeypatch):
         assert registration["user"]["role"] == "student"
         assert "password_hash" not in registration["user"]
         assert len(notifications.documents) == 1
+        registration_token = registration["token"]
+        registration_hash = hashlib.sha256(registration_token.encode("utf-8")).hexdigest()
+        assert any(session.get("token_hash") == registration_hash for session in sessions.documents)
+        assert all("session_token" not in session for session in sessions.documents)
 
         logged_in = api_request(
             "POST",
@@ -111,13 +151,110 @@ def test_register_login_and_me_with_mocked_db(monkeypatch):
         current_user = api_request("GET", "/api/auth/me", headers={"Authorization": f"Bearer {token}"})
         assert current_user.status_code == 200
         assert current_user.json()["user_id"] == registration["user"]["user_id"]
+
+        logged_out = api_request(
+            "POST",
+            "/api/auth/logout",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+        revoked = api_request("GET", "/api/auth/me", headers={"Authorization": f"Bearer {token}"})
+        still_valid = api_request(
+            "GET",
+            "/api/auth/me",
+            headers={"Authorization": f"Bearer {registration_token}"},
+        )
+        assert logged_out.status_code == 200
+        assert revoked.status_code == 401
+        assert still_valid.status_code == 200
+
+        registration_session = next(
+            session for session in sessions.documents if session.get("token_hash") == registration_hash
+        )
+        registration_session["expires_at"] = datetime.now(timezone.utc) - timedelta(seconds=1)
+        expired = api_request(
+            "GET",
+            "/api/auth/me",
+            headers={"Authorization": f"Bearer {registration_token}"},
+        )
+        assert expired.status_code == 401
     finally:
         server._login_attempts.clear()
 
 
+def test_migrate_legacy_sessions_discards_plaintext_tokens(monkeypatch):
+    sessions = MemoryCollection(
+        [
+            {"session_token": "legacy-cleartext", "user_id": "old-user"},
+            {"token_hash": "existing-hash", "user_id": "new-user"},
+        ],
+        indexes={"session_token"},
+    )
+    monkeypatch.setattr(server, "db", MemoryDatabase(user_sessions=sessions))
+
+    asyncio.run(server.migrate_legacy_sessions())
+
+    assert sessions.documents == [{"token_hash": "existing-hash", "user_id": "new-user"}]
+    assert "session_token" not in sessions.indexes
+
+
+def test_migrate_legacy_sessions_handles_fresh_database(monkeypatch):
+    monkeypatch.setattr(server, "db", MemoryDatabase())
+
+    asyncio.run(server.migrate_legacy_sessions())
+
+
+def test_google_session_issues_and_stores_only_local_token_hash(monkeypatch):
+    class OAuthResponse:
+        status_code = 200
+
+        @staticmethod
+        def json():
+            return {
+                "email": "google-user@example.com",
+                "name": "Google User",
+                "session_token": "provider-issued-token",
+            }
+
+    class OAuthClient:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, exc_type, exc, traceback):
+            return None
+
+        async def get(self, url, headers):
+            return OAuthResponse()
+
+    users = MemoryCollection()
+    sessions = MemoryCollection()
+    monkeypatch.setattr(
+        server,
+        "db",
+        SimpleNamespace(users=users, user_sessions=sessions),
+    )
+    monkeypatch.setattr(server.httpx, "AsyncClient", lambda timeout: OAuthClient())
+
+    result = asyncio.run(server.google_session(server.SessionIdInput(session_id="one-time-id")))
+    token = result["token"]
+    token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+    assert token == result["session_token"]
+    assert token != "provider-issued-token"
+    assert any(session.get("token_hash") == token_hash for session in sessions.documents)
+    assert all("provider-issued-token" not in str(session) for session in sessions.documents)
+
+
 def test_registration_allows_teacher_but_never_admin(monkeypatch):
     users = MemoryCollection()
-    monkeypatch.setattr(server, "db", SimpleNamespace(users=users, notifications=MemoryCollection()))
+    monkeypatch.setattr(
+        server,
+        "db",
+        SimpleNamespace(
+            users=users,
+            notifications=MemoryCollection(),
+            user_sessions=MemoryCollection(),
+        ),
+    )
 
     teacher = api_request(
         "POST",

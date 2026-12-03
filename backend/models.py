@@ -69,7 +69,7 @@ class UserDoc(BaseDocument):
 
 
 class SessionDoc(BaseDocument):
-    session_token: str
+    token_hash: str
     user_id: str
     created_at: datetime = Field(default_factory=utcnow)
     expires_at: datetime

@@ -6,10 +6,12 @@ notifications and an admin area.
 """
 import asyncio
 import difflib
+import hashlib
 import json
 import logging
 import os
 import re
+import secrets
 import time
 import uuid
 from collections import deque
@@ -20,7 +22,6 @@ from typing import Any, Deque, Dict, List, Literal, Optional
 
 import bcrypt
 import httpx
-import jwt
 from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
@@ -59,7 +60,6 @@ load_dotenv(ROOT_DIR / ".env")
 
 MONGO_URL = os.environ["MONGO_URL"]
 DB_NAME = os.environ["DB_NAME"]
-JWT_SECRET = os.environ["JWT_SECRET"]
 EMERGENT_LLM_KEY = os.getenv("EMERGENT_LLM_KEY", "")
 
 mongo_url = MONGO_URL
@@ -76,7 +76,7 @@ INDEXES: Dict[str, List[IndexModel]] = {
         IndexModel([("user_id", ASCENDING)], name="user_id", unique=True),
     ],
     "user_sessions": [
-        IndexModel([("session_token", ASCENDING)], name="session_token", unique=True),
+        IndexModel([("token_hash", ASCENDING)], name="token_hash", unique=True),
         IndexModel([("user_id", ASCENDING)], name="user_id"),
         IndexModel([("expires_at", ASCENDING)], name="expires_at_ttl", expireAfterSeconds=0),
     ],
@@ -192,13 +192,22 @@ def verify_password(password: str, password_hash: str) -> bool:
         return False
 
 
-def create_token(user_id: str) -> str:
-    payload = {
-        "sub": user_id,
-        "iat": datetime.now(timezone.utc),
-        "exp": datetime.now(timezone.utc) + timedelta(days=30),
-    }
-    return jwt.encode(payload, JWT_SECRET, algorithm="HS256")
+def hash_session_token(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+async def create_session_token(user_id: str, lifetime: timedelta = timedelta(days=30)) -> str:
+    now = datetime.now(timezone.utc)
+    token = secrets.token_urlsafe(32)
+    await db.user_sessions.insert_one(
+        SessionDoc(
+            token_hash=hash_session_token(token),
+            user_id=user_id,
+            created_at=now,
+            expires_at=now + lifetime,
+        ).to_mongo()
+    )
+    return token
 
 
 def public_user(user: dict) -> dict:
@@ -221,18 +230,15 @@ async def get_current_user(request: Request) -> dict:
     if not auth.startswith("Bearer "):
         raise HTTPException(status_code=401, detail="Not authenticated")
     token = auth[7:]
-    user_id: Optional[str] = None
-    try:
-        payload = jwt.decode(token, JWT_SECRET, algorithms=["HS256"])
-        user_id = payload.get("sub")
-    except Exception:
-        sess = await db.user_sessions.find_one({"session_token": token}, {"_id": 0})
-        if sess:
-            expires = sess.get("expires_at")
-            if isinstance(expires, datetime) and expires.tzinfo is None:
-                expires = expires.replace(tzinfo=timezone.utc)
-            if expires and expires > datetime.now(timezone.utc):
-                user_id = sess.get("user_id")
+    session = await db.user_sessions.find_one({"token_hash": hash_session_token(token)}, {"_id": 0})
+    if not session:
+        raise HTTPException(status_code=401, detail="Not authenticated")
+    expires = session.get("expires_at")
+    if isinstance(expires, datetime) and expires.tzinfo is None:
+        expires = expires.replace(tzinfo=timezone.utc)
+    if not isinstance(expires, datetime) or expires <= datetime.now(timezone.utc):
+        raise HTTPException(status_code=401, detail="Not authenticated")
+    user_id = session.get("user_id")
     if not user_id:
         raise HTTPException(status_code=401, detail="Not authenticated")
     user = await db.users.find_one({"user_id": user_id}, {"_id": 0})
@@ -348,7 +354,7 @@ async def register(input: RegisterInput):
         body_ar="رحلة تعلمك تبدأ الآن. استكشف درسًا أو تعرّف على معلّمك الذكي.",
     )
     await db.notifications.insert_one(welcome.to_mongo())
-    token = create_token(user.user_id)
+    token = await create_session_token(user.user_id)
     return {"token": token, "user": public_user(user.to_mongo())}
 
 
@@ -360,7 +366,7 @@ async def login(input: LoginInput, request: Request):
         raise HTTPException(status_code=401, detail="Incorrect email or password")
     if user.get("banned"):
         raise HTTPException(status_code=403, detail="This account has been suspended")
-    token = create_token(user["user_id"])
+    token = await create_session_token(user["user_id"])
     return {"token": token, "user": public_user(user)}
 
 
@@ -382,15 +388,7 @@ async def google_session(input: SessionIdInput):
     if not email:
         raise HTTPException(status_code=401, detail="No email in sign-in session")
     user = await upsert_google_user(email=email, name=data.get("name", "") or "")
-    session_token = data.get("session_token") or create_token(user["user_id"])
-    await db.user_sessions.insert_one(
-        SessionDoc(
-            session_token=session_token,
-            user_id=user["user_id"],
-            created_at=datetime.now(timezone.utc),
-            expires_at=datetime.now(timezone.utc) + timedelta(days=7),
-        ).to_mongo()
-    )
+    session_token = await create_session_token(user["user_id"], timedelta(days=7))
     return {"session_token": session_token, "token": session_token, "user": public_user(user)}
 
 
@@ -403,7 +401,9 @@ async def me(user: dict = Depends(get_current_user)):
 async def logout(request: Request, user: dict = Depends(get_current_user)):
     auth = request.headers.get("Authorization", "")
     token = auth[7:] if auth.startswith("Bearer ") else ""
-    await db.user_sessions.delete_one({"session_token": token})
+    await db.user_sessions.delete_one(
+        {"token_hash": hash_session_token(token), "user_id": user["user_id"]}
+    )
     return {"ok": True}
 
 
@@ -1267,6 +1267,18 @@ async def admin_broadcast(input: BroadcastInput, admin: dict = Depends(require_a
 # ------------------------------------------------------------------- startup
 
 
+async def migrate_legacy_sessions() -> None:
+    collections = await db.list_collection_names(filter={"name": "user_sessions"})
+    if "user_sessions" not in collections:
+        return
+    result = await db.user_sessions.delete_many({"session_token": {"$exists": True}})
+    indexes = await db.user_sessions.index_information()
+    if "session_token" in indexes:
+        await db.user_sessions.drop_index("session_token")
+    if result.deleted_count:
+        logger.info("Invalidated %s legacy auth sessions", result.deleted_count)
+
+
 async def ensure_indexes() -> None:
     for collection, models in INDEXES.items():
         for model in models:
@@ -1278,6 +1290,7 @@ async def ensure_indexes() -> None:
 
 @app.on_event("startup")
 async def on_startup():
+    await migrate_legacy_sessions()
     app.state.index_task = asyncio.create_task(ensure_indexes())
     try:
         await seed(db)
