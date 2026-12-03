@@ -67,6 +67,11 @@ running either service on the development PC.
 5. Restart Metro and rebuild the Android app so the hosted URL is embedded in
    its JavaScript bundle. New registrations will then be stored in Atlas.
 
+For browser-based testing, the backend allows Expo web at `localhost:8081` and
+`127.0.0.1:8081` by default. If you host the web frontend elsewhere, set
+`CORS_ORIGINS` in Render to a comma-separated list of its exact origins; avoid
+wildcard origins.
+
 Render's free web service can sleep after inactivity, so the first request may
 take about a minute to wake it. The free tiers are suitable for testing, not a
 production availability guarantee. The AI tutor and speech features also need
