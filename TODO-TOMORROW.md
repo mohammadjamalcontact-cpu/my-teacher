@@ -38,7 +38,8 @@ Goal for tomorrow: finish the parts that show "Not ready yet", and fix the parts
 ### 5. Real notifications for students
 - Today: the 5 switches save on the server, but the server sends nothing. No push, no email.
 - Add: push notifications (Expo Notifications) for learning reminders and new lessons. Add a daily reminder time the student can set.
-- Fix first: the two switches on the Profile page (`notif_prefs`: streak, tutor) still save only on the device. They must use the same server switches as the Account Notifications page.
+- DONE (13 Dec, verified): the two switches on the Profile page (`notif_streak`, `notif_tutor`) now save on the server and match the Account Notifications page.
+- Still missing: the server sends no push notification and no email to any student. This needs `expo-notifications` and a real phone build.
 
 ---
 
