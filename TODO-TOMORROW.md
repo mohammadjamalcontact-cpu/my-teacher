@@ -1,0 +1,125 @@
+# StudentHub — To-Do List for Tomorrow
+
+App today: every design page is in the app, in light and dark mode. Most features work with real data. All work is saved in GitHub (commit `21be8f5`, branch `main`).
+
+Goal for tomorrow: finish the parts that show "Not ready yet", and fix the parts that are not good for real students yet.
+
+---
+
+## P0 — Do first (students will hit these)
+
+### 1. Real voice in the Voice Tutor
+- Today: the voice, speed, mute, and camera buttons show "Not ready yet". The tutor chat is text only.
+- Add: microphone recording (`expo-audio` is already in the app), speech-to-text, and voice playback.
+- Students can talk to the AI Tutor with their voice. This is the biggest missing feature.
+
+### 2. Move student data from the phone to the server
+- Today, these stay only on one device:
+  - Notes (`notes_<user_id>`)
+  - Glossary terms the student adds (`glossary_<user_id>`)
+  - Learned words, custom categories, collections
+  - Study groups the student creates
+  - Planner blocks (`planner_sessions_<user_id>`)
+  - Study goals (`study_goals_<user_id>`)
+  - Saved lessons (`saved_lessons_<user_id>`)
+  - Recent searches (`search_recent_<user_id>`)
+  - Appearance choices (theme, large font, reduced motion)
+- Problem: a student changes phone, loses the phone, or reinstalls the app → all of this is lost.
+- Add server tables + endpoints for: notes, glossary terms, saved lessons, planner, goals. Move the data there. Keep the phone copy as a cache only.
+
+### 3. Learn from mistakes + timed quizzes (Practice page)
+- Today: "Timed quiz" and "Mistakes review" show "Not ready yet".
+- Add: a timer for the timed quiz. Save each wrong answer to the server. Build "Mistakes review" from the student's real wrong answers. This is the best way to learn.
+
+### 4. Profile picture
+- Today: the button shows "Not ready yet".
+- Add: pick a photo from the phone (`expo-image-picker`), upload it to the server, show it on Home, Library, and Profile.
+
+### 5. Real notifications for students
+- Today: the 5 switches save on the server, but the server sends nothing. No push, no email.
+- Add: push notifications (Expo Notifications) for learning reminders and new lessons. Add a daily reminder time the student can set.
+- Fix first: the two switches on the Profile page (`notif_prefs`: streak, tutor) still save only on the device. They must use the same server switches as the Account Notifications page.
+
+---
+
+## P1 — Finish "Not ready yet" buttons
+
+### 6. Tutor page tools
+- Today: 4 of the tutor tools show "Not ready yet" (camera/photo question, saved lessons tool, and 2 more in `tutor.tsx`).
+- Add: photo question — the student takes a photo of a question, the app reads the text, the tutor answers. Needs a camera/image package + OCR or vision AI.
+- Link the tools that already exist (saved lessons → Library Saved tab).
+
+### 7. Personal Details page
+- Today: "Upload book", "Create course", and the calculator switch show "Not ready yet".
+- Decide: build or remove. A book upload is real work (file picker + server upload + lesson from file). The calculator can be a simple on-screen tool that works offline. If we do not build them this week, take the buttons off the page.
+
+### 8. Course page bookmark
+- Today: the bookmark button shows "Not ready yet".
+- Fix: make it save the course subject like Saved Lessons, and show the saved state.
+
+### 9. Help Center
+- Today: "Contact support" shows "Not ready yet". Two troubleshooting rows (Sync, Voice) also show it.
+- Add: a real support form that saves the message on the server, or a real email link (`mailto:`). Students must have a way to ask for help.
+
+### 10. Google accounts in Security
+- Today: a Google student taps "Change password" or "Delete account" and gets a plain message.
+- Fix: show a clear text: "You sign in with Google. Manage your password in your Google account." — and link to Google account help.
+
+---
+
+## P1 — Make the core study loop stronger
+
+### 11. Flashcards with memory
+- Today: rating a card only moves to the next card. Nothing is saved.
+- Add: save the rating on the server. Show "due today" cards first. This makes flashcards a real daily habit.
+
+### 12. Study Planner reminders
+- Today: planner blocks save only on the device (see item 2). No reminder sounds.
+- Add: a reminder 5 minutes before each block (needs push notifications, item 5).
+
+### 13. Streak and points honesty
+- Today: "7-Day Streak" and "30-Day Mastery" badges never unlock. The streak counts days with any study.
+- Add: real streak rules on the server (one study day = one lesson, quiz, or flashcard set finished). Show the student how many days are left for the next badge.
+
+### 14. Search recent words — save on Enter too
+- Today: in the web preview, Enter does not save the word. A tap on a result does.
+- Fix/test on a real phone. If Enter fails there too, save the word on submit + when the box loses focus.
+
+---
+
+## P2 — Good to have
+
+### 15. Community and Study Groups go real
+- Today: Community cards are lessons (no student posts). Study Groups: Join is a local switch, member count is 1.
+- Later: real posts, real members, group chat. Big work — do after P0/P1.
+
+### 16. Glossary PDF export
+- Today: the download is a text file with a "PDF ready" label (web only).
+- Fix: make a real PDF file, or change the label to "Text list" so it does not promise PDF.
+
+### 17. Copy preferences on phones
+- Today: "Copy preferences" works on web. On a phone it shows a message only (no clipboard package).
+- Add: `expo-clipboard`, then copy on phone too.
+
+### 18. More lessons and quizzes
+- Today: 7 lessons, 4 quizzes. Students will finish them fast.
+- Add content per subject: more lessons, more questions, Arabic lessons especially. Content is the reason students stay.
+
+### 19. App store basics (before release)
+- [ ] Real app icon and splash screen (today: default images).
+- [ ] App name, bundle id, and privacy policy page (needed for Google Play / App Store).
+- [ ] Test on a real Android phone and a real iPhone: sign-in, tutor, voice, dark mode, Arabic RTL.
+- [ ] Check the small icons on a phone. In the web preview they show as empty boxes — that is a preview problem, but confirm on the phone.
+
+---
+
+## Suggested order for tomorrow
+
+1. Item 5 fix (Profile switches → server) — small, 30 min.
+2. Item 3 (mistakes review + timed quiz) — students feel this fast.
+3. Item 2, part 1 (notes + saved lessons to server) — protects student data.
+4. Item 1 (real voice) — the wow feature.
+5. Item 4 (profile picture) — small and visible.
+6. Items 6–10 (clear every "Not ready yet").
+
+Rule for the day: a button must never show "Not ready yet" to a student. Build it, link it to a real page, or take it off the screen.
