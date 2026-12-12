@@ -13,6 +13,8 @@ export type AuthUser = {
   language: "en" | "ar";
   points: number;
   streak_count: number;
+  notif_streak: boolean;
+  notif_tutor: boolean;
   created_at?: string | null;
 };
 
