@@ -169,6 +169,8 @@ def public_user(user: dict) -> dict:
         "notif_materials": user.get("notif_materials", True),
         "notif_announcements": user.get("notif_announcements", False),
         "notif_email": user.get("notif_email", False),
+        "notif_streak": user.get("notif_streak", True),
+        "notif_tutor": user.get("notif_tutor", True),
         "provider": user.get("provider", "password"),
         "created_at": serialize(user.get("created_at")),
     }
@@ -431,6 +433,8 @@ class ProfileUpdate(BaseModel):
     notif_materials: Optional[bool] = None
     notif_announcements: Optional[bool] = None
     notif_email: Optional[bool] = None
+    notif_streak: Optional[bool] = None
+    notif_tutor: Optional[bool] = None
 
 
 @app.patch("/api/users/me")
@@ -461,7 +465,7 @@ async def update_me(input: ProfileUpdate, user: dict = Depends(get_current_user)
         updates["ai_style"] = input.ai_style
     if input.ai_difficulty in ("beginner", "intermediate", "advanced", "adaptive"):
         updates["ai_difficulty"] = input.ai_difficulty
-    for field in ("notif_learning", "notif_assignments", "notif_materials", "notif_announcements", "notif_email"):
+    for field in ("notif_learning", "notif_assignments", "notif_materials", "notif_announcements", "notif_email", "notif_streak", "notif_tutor"):
         value = getattr(input, field)
         if value is not None:
             updates[field] = bool(value)
