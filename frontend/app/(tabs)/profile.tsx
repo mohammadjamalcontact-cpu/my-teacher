@@ -19,7 +19,6 @@ import { storage } from "@/src/utils/storage";
 type Progress = { streak_count: number; points: number };
 
 const THEME_KEY = "theme_mode";
-const PREFS_KEY = "notif_prefs";
 
 export default function ProfileScreen() {
   const { t, lang, setLang, isRTL } = useI18n();
@@ -33,6 +32,7 @@ export default function ProfileScreen() {
   const bottomChrome = usesNativeTabs ? insets.bottom : 0;
 
   const [prefsOpen, setPrefsOpen] = useState(false);
+  const [prefsSaving, setPrefsSaving] = useState(false);
   const [prefs, setPrefs] = useState({ streak: true, tutor: true });
 
   const progress = useQuery<Progress>({
@@ -48,14 +48,12 @@ export default function ProfileScreen() {
     storage.getItem<string>(THEME_KEY, "").then((v) => {
       if (v === "light" || v === "dark") setColorScheme(v);
     });
-    storage.getItem<string>(PREFS_KEY, "").then((raw) => {
-      if (!raw) return;
-      try {
-        const parsed = JSON.parse(raw);
-        setPrefs({ streak: !!parsed.streak, tutor: !!parsed.tutor });
-      } catch {}
-    });
   }, []);
+
+  useEffect(() => {
+    if (!user) return;
+    setPrefs({ streak: user.notif_streak ?? true, tutor: user.notif_tutor ?? true });
+  }, [user?.notif_streak, user?.notif_tutor]);
 
   if (!user) return null;
 
@@ -67,10 +65,24 @@ export default function ProfileScreen() {
     storage.setItem(THEME_KEY, next);
   };
 
-  const togglePref = (key: "streak" | "tutor") => {
-    const next = { ...prefs, [key]: !prefs[key] };
-    setPrefs(next);
-    storage.setItem(PREFS_KEY, JSON.stringify(next));
+  const togglePref = async (key: "streak" | "tutor") => {
+    if (prefsSaving) return;
+    const previousValue = prefs[key];
+    const nextValue = !previousValue;
+    setPrefs((current) => ({ ...current, [key]: nextValue }));
+    setPrefsSaving(true);
+    try {
+      const fresh = await api("/users/me", {
+        method: "PATCH",
+        body: { [`notif_${key}`]: nextValue },
+      });
+      setUser(fresh as any);
+    } catch {
+      setPrefs((current) => ({ ...current, [key]: previousValue }));
+      showToast(t("error_generic"), "error");
+    } finally {
+      setPrefsSaving(false);
+    }
   };
 
   const updateLevel = async (level: "school" | "university") => {
@@ -336,7 +348,8 @@ export default function ProfileScreen() {
 
             <Pressable
               testID="profile-pref-streak"
-              onPress={() => togglePref("streak")}
+              onPress={() => void togglePref("streak")}
+              disabled={prefsSaving}
               style={[styles.prefRow, row(isRTL)]}
               accessibilityRole="switch"
               accessibilityState={{ checked: prefs.streak }}
@@ -351,7 +364,8 @@ export default function ProfileScreen() {
 
             <Pressable
               testID="profile-pref-tutor"
-              onPress={() => togglePref("tutor")}
+              onPress={() => void togglePref("tutor")}
+              disabled={prefsSaving}
               style={[styles.prefRow, row(isRTL)]}
               accessibilityRole="switch"
               accessibilityState={{ checked: prefs.tutor }}
