@@ -78,7 +78,7 @@ export default function AccountNotificationsScreen() {
       }
       return next;
     });
-  }, [user?.notif_learning, user?.notif_assignments, user?.notif_materials, user?.notif_announcements, user?.notif_email, user?.notif_streak, user?.notif_tutor]);
+  }, [me.notif_learning, me.notif_assignments, me.notif_materials, me.notif_announcements, me.notif_email, me.notif_streak, me.notif_tutor]);
 
   if (!user) return null;
 
