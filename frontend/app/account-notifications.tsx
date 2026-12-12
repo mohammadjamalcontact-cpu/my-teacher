@@ -18,7 +18,9 @@ type PrefKey =
   | "notif_assignments"
   | "notif_materials"
   | "notif_announcements"
-  | "notif_email";
+  | "notif_email"
+  | "notif_streak"
+  | "notif_tutor";
 
 type PrefUser = {
   notif_learning?: boolean;
@@ -26,6 +28,8 @@ type PrefUser = {
   notif_materials?: boolean;
   notif_announcements?: boolean;
   notif_email?: boolean;
+  notif_streak?: boolean;
+  notif_tutor?: boolean;
 };
 
 const ROWS: {
@@ -39,6 +43,8 @@ const ROWS: {
   { key: "notif_materials", labelKey: "an_materials", testID: "account-notif-materials", defaultOn: true },
   { key: "notif_announcements", labelKey: "an_announcements", testID: "account-notif-announcements", defaultOn: false },
   { key: "notif_email", labelKey: "an_email", testID: "account-notif-email", defaultOn: false },
+  { key: "notif_streak", labelKey: "notif_pref_streak", testID: "account-notif-streak", defaultOn: true },
+  { key: "notif_tutor", labelKey: "notif_pref_tutor", testID: "account-notif-tutor", defaultOn: true },
 ];
 
 export default function AccountNotificationsScreen() {
