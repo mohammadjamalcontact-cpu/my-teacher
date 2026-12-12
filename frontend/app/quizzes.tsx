@@ -71,7 +71,7 @@ export default function QuizzesScreen() {
                   {title(q)}
                 </Text>
                 <Text style={[styles.cardMeta, txtAlign(isRTL)]}>
-                  {q.subject} · {t(q.level)} · {q.question_count} {t("question")}
+                  {q.subject} · {t(q.level)} · {q.question_count} {t("questions")}
                 </Text>
                 {q.best_score ? (
                   <Text style={[styles.bestScore, txtAlign(isRTL)]} testID={`quizzes-best-${q.quiz_id}`}>

@@ -173,7 +173,14 @@ export default function PronunciationScreen() {
         {phase === "result" && result ? (
           <View style={styles.resultCard} testID="pronunciation-result">
             <View style={[styles.scoreRing, { backgroundColor: result.score >= 70 ? colors.success : result.score >= 40 ? colors.warning : colors.error }]} testID="pronunciation-score">
-              <Text style={styles.scoreText}>{result.score}%</Text>
+              <Text
+                style={[
+                  styles.scoreText,
+                  { color: result.score >= 70 ? colors.onSuccess : result.score >= 40 ? colors.onWarning : colors.onError },
+                ]}
+              >
+                {result.score}%
+              </Text>
             </View>
             <View style={styles.transcriptBox}>
               <Text style={[styles.transcriptLabel, txtAlign(isRTL)]}>{t("we_heard")}</Text>
@@ -182,7 +189,7 @@ export default function PronunciationScreen() {
             <View style={[styles.wordsWrap, row(isRTL)]}>
               {result.word_scores.map((w, i) => (
                 <View key={i} style={[styles.wordChip, { backgroundColor: w.correct ? colors.success : colors.error }]}>
-                  <Text style={styles.wordText}>{w.word}</Text>
+                  <Text style={[styles.wordText, { color: w.correct ? colors.onSuccess : colors.onError }]}>{w.word}</Text>
                 </View>
               ))}
             </View>
@@ -274,13 +281,13 @@ const useStyles = makeStyles((colors) => ({
   processingText: { color: colors.brandPrimary },
   resultCard: { backgroundColor: colors.surfaceSecondary, borderRadius: radius.lg, borderWidth: 1, borderColor: colors.divider, padding: spacing.lg, alignItems: "center", gap: spacing.md },
   scoreRing: { width: 84, height: 84, borderRadius: 42, alignItems: "center", justifyContent: "center" },
-  scoreText: { color: colors.onSurfaceInverse, fontSize: 24, fontWeight: "800" },
+  scoreText: { fontSize: 24, fontWeight: "800" },
   transcriptBox: { alignSelf: "stretch", backgroundColor: colors.surface, borderRadius: radius.sm, borderWidth: 1, borderColor: colors.divider, padding: spacing.md, gap: 4 },
   transcriptLabel: { fontSize: 11, fontWeight: "700", color: colors.muted, textTransform: "uppercase" },
   transcriptText: { fontSize: 15, color: colors.onSurface, fontWeight: "600" },
   wordsWrap: { flexWrap: "wrap", gap: 6, justifyContent: "center" },
   wordChip: { borderRadius: radius.pill, paddingHorizontal: 10, paddingVertical: 4 },
-  wordText: { color: colors.onSurfaceInverse, fontSize: 12, fontWeight: "700" },
+  wordText: { fontSize: 12, fontWeight: "700" },
   feedbackBox: { alignSelf: "stretch", backgroundColor: colors.surface, borderRadius: radius.sm, borderWidth: 1, borderColor: colors.divider, padding: spacing.md, gap: 4 },
   feedbackTitle: { fontSize: 11, fontWeight: "700", color: colors.muted, textTransform: "uppercase" },
   feedbackText: { fontSize: 14, color: colors.onSurface, lineHeight: 20 },

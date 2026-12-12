@@ -26,6 +26,8 @@ export function ToastProvider({ children }: PropsWithChildren) {
   }, [opacity]);
 
   const bg = toast?.type === "success" ? colors.success : toast?.type === "error" ? colors.error : colors.surfaceInverse;
+  const fg =
+    toast?.type === "success" ? colors.onSuccess : toast?.type === "error" ? colors.onError : colors.onSurfaceInverse;
 
   return (
     <ToastContext.Provider value={showToast}>
@@ -36,7 +38,7 @@ export function ToastProvider({ children }: PropsWithChildren) {
           testID="toast"
           style={[styles.toast, { backgroundColor: bg, opacity, top: 8 }]}
         >
-          <Text style={styles.text}>{toast.message}</Text>
+          <Text style={[styles.text, { color: fg }]}>{toast.message}</Text>
         </Animated.View>
       ) : null}
     </ToastContext.Provider>
@@ -61,5 +63,5 @@ const useStyles = makeStyles((colors) => ({
     shadowOffset: { width: 0, height: 4 },
     elevation: 6,
   },
-  text: { color: colors.onSurfaceInverse, fontSize: 14, fontWeight: "600", textAlign: "center" },
+  text: { fontSize: 14, fontWeight: "600", textAlign: "center" },
 } as const));

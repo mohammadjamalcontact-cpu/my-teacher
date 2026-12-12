@@ -288,7 +288,7 @@ const useStyles = makeStyles((colors) => ({
   pageTitle: { fontSize: 17, fontWeight: "800", color: colors.onSurface },
   pageBody: { fontSize: 15, lineHeight: 24, color: colors.onSurfaceSecondary },
   videoWrap: { gap: spacing.sm },
-  video: { width: "100%", height: 200, borderRadius: radius.md, backgroundColor: colors.surfaceInverse },
+  video: { width: "100%", height: 200, borderRadius: radius.md, backgroundColor: "#000000" },
   slideCard: {
     backgroundColor: colors.brandTertiary,
     borderRadius: radius.lg,

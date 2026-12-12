@@ -150,7 +150,12 @@ export default function QuizScreen() {
             ]}
             testID="quiz-feedback"
           >
-            <Text style={styles.feedbackText}>
+            <Text
+              style={[
+                styles.feedbackText,
+                { color: selected === correctIndex ? colors.onSuccess : colors.onError },
+              ]}
+            >
               {selected === correctIndex ? t("correct") : t("incorrect")}
             </Text>
           </View>
@@ -173,7 +178,7 @@ export default function QuizScreen() {
         <View style={styles.summaryBackdrop}>
           <View style={styles.summaryCard} testID="quiz-summary">
             <View style={[styles.scoreRing, { backgroundColor: pct >= 70 ? colors.success : pct >= 40 ? colors.warning : colors.error }]} testID="quiz-score-ring">
-              <Text style={styles.scoreText}>{pct}%</Text>
+              <Text style={[styles.scoreText, { color: pct >= 70 ? colors.onSuccess : pct >= 40 ? colors.onWarning : colors.onError }]}>{pct}%</Text>
             </View>
             <Text style={styles.summaryTitle}>{t("quiz_complete_title")}</Text>
             <Text style={styles.summaryScore}>
@@ -252,7 +257,7 @@ const useStyles = makeStyles((colors) => ({
   letterText: { fontWeight: "800", fontSize: 13, color: colors.onSurface },
   optionText: { flex: 1, fontSize: 15, fontWeight: "600", color: colors.onSurface },
   feedback: { borderRadius: radius.sm, padding: spacing.md, alignItems: "center" },
-  feedbackText: { color: colors.onSurfaceInverse, fontWeight: "800", fontSize: 14 },
+  feedbackText: { fontWeight: "800", fontSize: 14 },
   bottomBar: { position: "absolute", left: 0, right: 0, bottom: 0, paddingHorizontal: spacing.lg, paddingTop: spacing.md, backgroundColor: colors.surface, borderTopWidth: 1, borderTopColor: colors.divider },
   summaryBackdrop: { flex: 1, backgroundColor: "rgba(31,28,24,0.55)", alignItems: "center", justifyContent: "center", padding: spacing.xl },
   summaryCard: {
@@ -270,7 +275,7 @@ const useStyles = makeStyles((colors) => ({
     alignItems: "center",
     justifyContent: "center",
   },
-  scoreText: { color: colors.onSurfaceInverse, fontSize: 26, fontWeight: "800" },
+  scoreText: { fontSize: 26, fontWeight: "800" },
   summaryTitle: { fontSize: 20, fontWeight: "800", color: colors.onSurface },
   summaryScore: { fontSize: 15, color: colors.muted },
   pointsChip: { backgroundColor: colors.surfaceTertiary, borderRadius: radius.pill, paddingHorizontal: 12, paddingVertical: 6, gap: 6, alignItems: "center" },

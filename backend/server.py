@@ -152,6 +152,24 @@ def public_user(user: dict) -> dict:
         "language": user.get("language", "en"),
         "points": user.get("points", 0),
         "streak_count": user.get("streak_count", 0),
+        "phone": user.get("phone", ""),
+        "location": user.get("location", ""),
+        "birthday": user.get("birthday", ""),
+        "school_name": user.get("school_name", ""),
+        "grade_year": user.get("grade_year", ""),
+        "major": user.get("major", ""),
+        "interests": user.get("interests", []),
+        "academic_goals": user.get("academic_goals", ""),
+        "glossary_enabled": user.get("glossary_enabled", True),
+        "ai_lang": user.get("ai_lang", ""),
+        "ai_style": user.get("ai_style", ""),
+        "ai_difficulty": user.get("ai_difficulty", ""),
+        "notif_learning": user.get("notif_learning", True),
+        "notif_assignments": user.get("notif_assignments", True),
+        "notif_materials": user.get("notif_materials", True),
+        "notif_announcements": user.get("notif_announcements", False),
+        "notif_email": user.get("notif_email", False),
+        "provider": user.get("provider", "password"),
         "created_at": serialize(user.get("created_at")),
     }
 
@@ -330,6 +348,57 @@ async def me(user: dict = Depends(get_current_user)):
     return public_user(user)
 
 
+class PasswordChangeInput(BaseModel):
+    current_password: str = Field(min_length=1, max_length=128)
+    new_password: str = Field(min_length=6, max_length=128)
+
+
+@app.post("/api/auth/password")
+async def change_password(input: PasswordChangeInput, user: dict = Depends(get_current_user)):
+    if user.get("provider") == "google" or not user.get("password_hash"):
+        raise HTTPException(status_code=400, detail="This account uses Google sign-in")
+    if not verify_password(input.current_password, user["password_hash"]):
+        raise HTTPException(status_code=400, detail="Incorrect current password")
+    await db.users.update_one({"user_id": user["user_id"]}, {"$set": {"password_hash": hash_password(input.new_password)}})
+    fresh = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0})
+    return public_user(fresh)
+
+
+@app.post("/api/auth/logout-all")
+async def logout_all(request: Request, user: dict = Depends(get_current_user)):
+    await db.user_sessions.delete_many({"user_id": user["user_id"]})
+    return {"ok": True}
+
+
+@app.get("/api/auth/sessions")
+async def list_sessions(request: Request, user: dict = Depends(get_current_user)):
+    docs = await db.user_sessions.find({"user_id": user["user_id"]}, {"_id": 0}).sort("created_at", -1).to_list(50)
+    return {"count": len(docs)}
+
+
+class DeleteAccountInput(BaseModel):
+    password: str = Field(default="", max_length=128)
+
+
+@app.delete("/api/users/me")
+async def delete_me(input: DeleteAccountInput, user: dict = Depends(get_current_user)):
+    if user.get("provider") == "google":
+        raise HTTPException(status_code=400, detail="This account uses Google sign-in")
+    if not user.get("password_hash") or not verify_password(input.password, user["password_hash"]):
+        raise HTTPException(status_code=401, detail="Incorrect password")
+    uid = user["user_id"]
+    chat_ids = [c["chat_id"] for c in await db.tutor_chats.find({"user_id": uid}, {"chat_id": 1}).to_list(500)]
+    await db.tutor_messages.delete_many({"chat_id": {"$in": chat_ids}})
+    await db.tutor_chats.delete_many({"user_id": uid})
+    await db.quiz_attempts.delete_many({"user_id": uid})
+    await db.pronunciation_attempts.delete_many({"user_id": uid})
+    await db.lesson_progress.delete_many({"user_id": uid})
+    await db.notifications.delete_many({"user_id": uid})
+    await db.user_sessions.delete_many({"user_id": uid})
+    await db.users.delete_one({"user_id": uid})
+    return {"ok": True}
+
+
 @app.post("/api/auth/logout")
 async def logout(request: Request, user: dict = Depends(get_current_user)):
     auth = request.headers.get("Authorization", "")
@@ -345,6 +414,23 @@ class ProfileUpdate(BaseModel):
     name: Optional[str] = None
     language: Optional[str] = None
     level: Optional[str] = None
+    phone: Optional[str] = None
+    location: Optional[str] = None
+    birthday: Optional[str] = None
+    school_name: Optional[str] = None
+    grade_year: Optional[str] = None
+    major: Optional[str] = None
+    interests: Optional[List[str]] = None
+    academic_goals: Optional[str] = None
+    glossary_enabled: Optional[bool] = None
+    ai_lang: Optional[str] = None
+    ai_style: Optional[str] = None
+    ai_difficulty: Optional[str] = None
+    notif_learning: Optional[bool] = None
+    notif_assignments: Optional[bool] = None
+    notif_materials: Optional[bool] = None
+    notif_announcements: Optional[bool] = None
+    notif_email: Optional[bool] = None
 
 
 @app.patch("/api/users/me")
@@ -356,6 +442,29 @@ async def update_me(input: ProfileUpdate, user: dict = Depends(get_current_user)
         updates["language"] = input.language
     if input.level in ("school", "university"):
         updates["level"] = input.level
+    for field in ("phone", "location", "birthday", "school_name", "grade_year", "major", "academic_goals"):
+        value = getattr(input, field)
+        if value is not None:
+            updates[field] = value.strip()[:160]
+    if input.interests is not None:
+        cleaned = []
+        for item in input.interests:
+            text = str(item).strip()[:60]
+            if text and text not in cleaned:
+                cleaned.append(text)
+        updates["interests"] = cleaned[:12]
+    if input.glossary_enabled is not None:
+        updates["glossary_enabled"] = bool(input.glossary_enabled)
+    if input.ai_lang in ("ar", "en", "both"):
+        updates["ai_lang"] = input.ai_lang
+    if input.ai_style in ("short", "detailed", "examples"):
+        updates["ai_style"] = input.ai_style
+    if input.ai_difficulty in ("beginner", "intermediate", "advanced", "adaptive"):
+        updates["ai_difficulty"] = input.ai_difficulty
+    for field in ("notif_learning", "notif_assignments", "notif_materials", "notif_announcements", "notif_email"):
+        value = getattr(input, field)
+        if value is not None:
+            updates[field] = bool(value)
     if updates:
         await db.users.update_one({"user_id": user["user_id"]}, {"$set": updates})
     fresh = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0})
@@ -373,6 +482,10 @@ async def my_progress(user: dict = Depends(get_current_user)):
     quizzes_taken = len({a["quiz_id"] for a in attempts})
     avg = round(100 * sum(a["score"] / max(a["total"], 1) for a in attempts) / len(attempts)) if attempts else 0
 
+    # Quizzes answered with 80% or more (used by the Milestones screen).
+    mastered = {a["quiz_id"] for a in attempts if a["score"] / max(a["total"], 1) >= 0.8}
+    quizzes_mastered = len(mastered)
+
     pron_attempts = await db.pronunciation_attempts.count_documents({"user_id": user["user_id"]})
 
     # last opened lesson = continue learning
@@ -383,13 +496,24 @@ async def my_progress(user: dict = Depends(get_current_user)):
     if not last_lesson and lessons:
         recent = [lesson_summary(l, user.get("language", "en")) for l in lessons[:3]]
 
+    # Per-subject completion, so the progress screen can filter its ring.
+    by_subject: dict = {}
+    for l in lessons:
+        key = l.get("subject") or "Other"
+        row = by_subject.setdefault(key, {"subject": key, "done": 0, "total": 0})
+        row["total"] += 1
+        if l["lesson_id"] in completed:
+            row["done"] += 1
+
     return {
         "user": public_user(user),
         "points": user.get("points", 0),
         "streak_count": user.get("streak_count", 0),
         "completed_count": len(completed & set(by_id.keys())),
         "total_lessons": total,
+        "subjects": sorted(by_subject.values(), key=lambda s: s["subject"]),
         "quizzes_taken": quizzes_taken,
+        "quizzes_mastered": quizzes_mastered,
         "avg_quiz_score": avg,
         "pronunciation_attempts": pron_attempts,
         "last_lesson": last_lesson,
@@ -452,7 +576,13 @@ async def list_lessons(
         ]
     docs = await db.lessons.find(query, {"_id": 0}).sort("created_at", 1).to_list(200)
     lang = user.get("language", "en")
-    return {"lessons": [lesson_summary(d, lang) for d in docs], "total": len(docs)}
+    done = set(user.get("completed_lesson_ids", []))
+    return {
+        "lessons": [
+            {**lesson_summary(d, lang), "completed": d["lesson_id"] in done} for d in docs
+        ],
+        "total": len(docs),
+    }
 
 
 @app.get("/api/lessons/{lesson_id}")
@@ -554,6 +684,24 @@ async def submit_quiz(quiz_id: str, input: QuizSubmitInput, user: dict = Depends
     )
     await db.users.update_one({"user_id": user["user_id"]}, {"$set": updates})
     return {"score": score, "total": total, "points_earned": points_earned}
+
+
+class QuizCheckInput(BaseModel):
+    question_id: str
+    answer_index: int
+
+
+@app.post("/api/quizzes/{quiz_id}/check")
+async def check_quiz_answer(quiz_id: str, input: QuizCheckInput, user: dict = Depends(get_current_user)):
+    """Check one answer without saving an attempt (used by the quick check card)."""
+    doc = await db.quizzes.find_one({"quiz_id": quiz_id, "deleted_at": None}, {"_id": 0})
+    if not doc:
+        raise HTTPException(status_code=404, detail="Quiz not found")
+    question = next((q for q in doc.get("questions", []) if q["question_id"] == input.question_id), None)
+    if not question:
+        raise HTTPException(status_code=404, detail="Question not found")
+    correct_index = question["correct_index"]
+    return {"correct": input.answer_index == correct_index, "correct_index": correct_index}
 
 
 # ------------------------------------------------------------- pronunciation
@@ -702,8 +850,27 @@ async def pronunciation_phrases(user: dict = Depends(get_current_user)):
 
 def tutor_system_prompt(user: dict, lang: str) -> str:
     level_txt = "a school student (grades 6-12)" if user.get("level") == "school" else "a university student"
-    language_txt = "English" if lang == "en" else "Arabic (Modern Standard Arabic), written naturally"
-    return (
+    pref_lang = user.get("ai_lang")
+    if pref_lang == "ar":
+        language_txt = "Arabic (Modern Standard Arabic), written naturally"
+    elif pref_lang == "en":
+        language_txt = "English"
+    elif pref_lang == "both":
+        language_txt = "both Arabic and English: explain in Arabic first, then give the key English term or expression alongside it"
+    else:
+        language_txt = "English" if lang == "en" else "Arabic (Modern Standard Arabic), written naturally"
+    style_txt = {
+        "short": "Keep every answer short and very simple, one or two sentences where possible.",
+        "detailed": "Explain in detail, step by step, checking understanding along the way.",
+        "examples": "Explain through examples and practical applications as much as possible.",
+    }.get(user.get("ai_style", ""), "")
+    diff_txt = {
+        "beginner": "Assume the student is a beginner: use simple words and build from the basics.",
+        "intermediate": "Aim explanations at an intermediate student: assume the basics are known.",
+        "advanced": "Aim explanations at an advanced student: be precise and cover the nuance.",
+        "adaptive": "Adapt the difficulty automatically to the student's replies: simplify when they struggle, go deeper when they succeed.",
+    }.get(user.get("ai_difficulty", ""), "")
+    prompt = (
         "You are Ustadh, the friendly Socratic AI tutor inside the StudentHub learning app. "
         f"Your student is {level_txt}, named {user.get('name', 'there')}. "
         f"ALWAYS respond in {language_txt}.\n"
@@ -717,6 +884,10 @@ def tutor_system_prompt(user: dict, lang: str) -> str:
         "If asked about anything non-educational, warmly steer the conversation back to learning. "
         "Keep replies concise (under 150 words unless working an example), warm and encouraging, in plain text without markdown."
     )
+    extras = " ".join(p for p in (style_txt, diff_txt) if p)
+    if extras:
+        prompt += f"\nStudent learning preferences: {extras}"
+    return prompt
 
 
 @app.get("/api/tutor/chats")
@@ -752,6 +923,8 @@ async def chat_messages(chat_id: str, user: dict = Depends(get_current_user)):
 class TutorSendInput(BaseModel):
     text: str = Field(min_length=1, max_length=4000)
     lang: str = "en"
+    # Optional session hint from the tutor screen: subject, teaching mode, level.
+    context: str = Field(default="", max_length=300)
 
 
 @app.post("/api/tutor/chats/{chat_id}/messages")
@@ -778,8 +951,12 @@ async def tutor_send(chat_id: str, input: TutorSendInput, user: dict = Depends(g
     if chat.get("title") == "New chat":
         await db.tutor_chats.update_one({"chat_id": chat_id}, {"$set": {"title": input.text[:40]}})
 
+    system_prompt = tutor_system_prompt(user, input.lang)
+    if input.context:
+        system_prompt += f"\n\nSession settings chosen by the student: {input.context}. Follow them."
+
     history = await db.tutor_messages.find({"chat_id": chat_id}, {"_id": 0}).sort("seq", 1).to_list(60)
-    msgs: List[Dict[str, Any]] = [{"role": "system", "content": tutor_system_prompt(user, input.lang)}]
+    msgs: List[Dict[str, Any]] = [{"role": "system", "content": system_prompt}]
     msgs += [{"role": m["role"], "content": m["text"]} for m in history[:-1]]
 
     async def event_stream():
@@ -788,7 +965,7 @@ async def tutor_send(chat_id: str, input: TutorSendInput, user: dict = Depends(g
             llm = LlmChat(
                 api_key=EMERGENT_LLM_KEY,
                 session_id=f"tutor-{chat_id}",
-                system_message=tutor_system_prompt(user, input.lang),
+                system_message=system_prompt,
                 initial_messages=msgs,
             ).with_model(*TUTOR_MODEL)
             async for event in llm.stream_message(UserMessage(text=input.text)):

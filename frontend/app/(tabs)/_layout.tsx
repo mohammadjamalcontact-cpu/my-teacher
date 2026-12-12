@@ -46,7 +46,11 @@ export default function TabsLayout() {
         headerShown: false,
         tabBarActiveTintColor: colors.brandPrimary,
         tabBarInactiveTintColor: colors.muted,
-        tabBarStyle: { ...(Platform.OS === "web" ? { height: 64 } : {}) },
+        tabBarStyle: {
+          ...(Platform.OS === "web" ? { height: 64 } : {}),
+          backgroundColor: colors.surface,
+          borderTopColor: colors.divider,
+        },
         tabBarItemStyle: { alignSelf: "center" },
       }}
     >

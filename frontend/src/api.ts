@@ -83,6 +83,7 @@ export async function streamTutorMessage(
   text: string,
   lang: string,
   handlers: TutorStreamHandlers,
+  context = "",
 ): Promise<void> {
   const token = await getToken();
   let res: Response;
@@ -90,7 +91,7 @@ export async function streamTutorMessage(
     res = await fetch(`${API_URL}/tutor/chats/${chatId}/messages`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-      body: JSON.stringify({ text, lang }),
+      body: JSON.stringify({ text, lang, context }),
     });
   } catch {
     handlers.onError?.("Cannot reach the tutor. Check your connection");

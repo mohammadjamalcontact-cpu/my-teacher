@@ -4,6 +4,7 @@ import { LogBox, StyleSheet, Text, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardProvider } from "react-native-keyboard-controller";
 import { ActivityIndicator } from "react-native";
+import { StatusBar } from "expo-status-bar";
 
 import { ErrorBoundary } from "@/src/components/error-boundary";
 import { queryClient } from "@/src/query-client";
@@ -46,8 +47,10 @@ export default function RootLayout() {
   // One app level ErrorBoundary; a render crash shows a reload screen
   // instead of a blank app. GestureHandlerRootView must wrap the whole tree
   // or any gesture/swipe/drawer screen crashes in Expo Go.
+  const { scheme, colors } = useTheme();
   return (
     <GestureHandlerRootView style={styles.root}>
+      <StatusBar style={scheme === "dark" ? "light" : "dark"} />
       <ErrorBoundary>
         <QueryClientProvider client={queryClient}>
           <LanguageProvider>
@@ -55,7 +58,7 @@ export default function RootLayout() {
               <AuthProvider>
                 <ToastProvider>
                   <AuthGate>
-                    <Stack screenOptions={{ headerShown: false }} />
+                    <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.surface } }} />
                   </AuthGate>
                 </ToastProvider>
               </AuthProvider>
