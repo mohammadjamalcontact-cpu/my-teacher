@@ -28,8 +28,13 @@ Goal for tomorrow: finish the parts that show "Not ready yet", and fix the parts
 - Add server tables + endpoints for: notes, glossary terms, saved lessons, planner, goals. Move the data there. Keep the phone copy as a cache only.
 
 ### 3. Learn from mistakes + timed quizzes (Practice page)
-- Today: "Timed quiz" and "Mistakes review" show "Not ready yet".
-- Add: a timer for the timed quiz. Save each wrong answer to the server. Build "Mistakes review" from the student's real wrong answers. This is the best way to learn.
+- DONE (13 Dec, verified): the two cards on Practice now open real screens.
+  - Timed quiz: the server sets the deadline (`POST /api/quizzes/{id}/start`). The app shows a countdown and submits at zero. A late submit is saved as timed out with 0 points. `main` is not touched; the work is on branch `feature/timed-quizzes-mistakes`.
+  - Every answer is saved in `quiz_attempts` (`answers`, `mode`, `timed_out`).
+  - Wrong answers become `mistakes` rows: `new` → `needs_practice` → `mastered`.
+  - New screen `/mistakes` with filters, the reason for each answer, and a retry button.
+  - Backend tests: `backend/tests/test_timed_quiz_mistakes.py` (12 passed).
+- Still missing: a timed quiz always opens the first quiz. Add a quiz picker later if students want another subject.
 
 ### 4. Profile picture
 - Today: the button shows "Not ready yet".

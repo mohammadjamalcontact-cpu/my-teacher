@@ -2,7 +2,7 @@
 import { Ionicons } from "@react-native-vector-icons/ionicons";
 import { useLocalSearchParams, useRouter } from "expo-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Modal, Pressable, ScrollView, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -14,9 +14,18 @@ import { makeStyles, radius, spacing, useTheme } from "@/src/theme";
 
 type Question = { question_id: string; prompt_en: string; prompt_ar: string; options_en: string[]; options_ar: string[] };
 type Quiz = { quiz_id: string; title_en: string; title_ar: string; subject: string; level: string; questions: Question[] };
+type SubmitResult = { score: number; total: number; points_earned: number; timed_out?: boolean };
+type TimedSession = { session_id: string; seconds_left: number; time_limit_seconds: number };
+
+function clock(seconds: number) {
+  const safe = Math.max(0, seconds);
+  const minutes = Math.floor(safe / 60);
+  return `${minutes}:${String(safe % 60).padStart(2, "0")}`;
+}
 
 export default function QuizScreen() {
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const { id, timed } = useLocalSearchParams<{ id: string; timed?: string }>();
+  const isTimed = timed === "1" || timed === "true";
   const { t, lang, isRTL } = useI18n();
   const { colors } = useTheme();
   const styles = useStyles();
@@ -31,7 +40,11 @@ export default function QuizScreen() {
   const [answers, setAnswers] = useState<Record<string, number>>({});
   const [revealed, setRevealed] = useState(false);
   const [showSummary, setShowSummary] = useState(false);
-  const [result, setResult] = useState<{ score: number; total: number; points_earned: number } | null>(null);
+  const [result, setResult] = useState<SubmitResult | null>(null);
+  const [session, setSession] = useState<TimedSession | null>(null);
+  const [secondsLeft, setSecondsLeft] = useState<number | null>(null);
+  const startedRef = useRef(false);
+  const autoSubmittedRef = useRef(false);
 
   useEffect(() => {
     setIndex(0);
@@ -39,22 +52,60 @@ export default function QuizScreen() {
     setRevealed(false);
     setShowSummary(false);
     setResult(null);
-  }, [id]);
+    setSession(null);
+    setSecondsLeft(null);
+    startedRef.current = false;
+    autoSubmittedRef.current = false;
+  }, [id, isTimed]);
 
   const submit = useMutation({
     mutationFn: () =>
-      api<{ score: number; total: number; points_earned: number }>(`/quizzes/${id}/submit`, {
+      api<SubmitResult>(`/quizzes/${id}/submit`, {
         method: "POST",
-        body: { answers: Object.entries(answers).map(([question_id, answer_index]) => ({ question_id, answer_index })) },
+        body: {
+          answers: Object.entries(answers).map(([question_id, answer_index]) => ({ question_id, answer_index })),
+          session_id: session?.session_id,
+        },
       }),
     onSuccess: (res) => {
       setResult(res);
       setShowSummary(true);
+      setSecondsLeft(null);
       queryClient.invalidateQueries({ queryKey: ["progress"] });
       queryClient.invalidateQueries({ queryKey: ["quizzes"] });
+      queryClient.invalidateQueries({ queryKey: ["mistakes"] });
     },
     onError: () => toast(t("error_generic"), "error"),
   });
+
+  // A timed run gets its deadline from the server. The phone only shows it.
+  const startTimed = useMutation({
+    mutationFn: () => api<TimedSession>(`/quizzes/${id}/start`, { method: "POST" }),
+    onSuccess: (res) => {
+      setSession(res);
+      setSecondsLeft(res.seconds_left);
+    },
+    onError: () => toast(t("error_generic"), "error"),
+  });
+
+  useEffect(() => {
+    if (!isTimed || !id || startedRef.current) return;
+    startedRef.current = true;
+    startTimed.mutate();
+  }, [isTimed, id]);
+
+  useEffect(() => {
+    if (!session) return;
+    const timer = setInterval(() => setSecondsLeft((value) => (value === null ? value : Math.max(0, value - 1))), 1000);
+    return () => clearInterval(timer);
+  }, [session?.session_id]);
+
+  // At zero the app submits at once. The server rejects anything past the deadline.
+  useEffect(() => {
+    if (!isTimed || secondsLeft !== 0 || autoSubmittedRef.current || showSummary) return;
+    autoSubmittedRef.current = true;
+    submit.mutate();
+  }, [secondsLeft, showSummary, isTimed]);
 
   if (quiz.isLoading || !quiz.data) {
     return (
@@ -98,7 +149,14 @@ export default function QuizScreen() {
         <Text style={[styles.headerTitle, txtAlign(isRTL)]} numberOfLines={1}>
           {qtitle}
         </Text>
-        <View style={styles.backButton} />
+        {isTimed && secondsLeft !== null ? (
+          <View style={[styles.timerChip, row(isRTL)]} testID="quiz-timer">
+            <Ionicons name="timer-outline" size={15} color={colors.brandPrimary} />
+            <Text style={styles.timerText}>{clock(secondsLeft)}</Text>
+          </View>
+        ) : (
+          <View style={styles.backButton} />
+        )}
       </View>
 
       <ScrollView contentContainerStyle={{ padding: spacing.lg, gap: spacing.lg }}>
@@ -180,10 +238,17 @@ export default function QuizScreen() {
             <View style={[styles.scoreRing, { backgroundColor: pct >= 70 ? colors.success : pct >= 40 ? colors.warning : colors.error }]} testID="quiz-score-ring">
               <Text style={[styles.scoreText, { color: pct >= 70 ? colors.onSuccess : pct >= 40 ? colors.onWarning : colors.onError }]}>{pct}%</Text>
             </View>
-            <Text style={styles.summaryTitle}>{t("quiz_complete_title")}</Text>
-            <Text style={styles.summaryScore}>
+            <Text style={styles.summaryTitle}>
+              {result?.timed_out ? t("quiz_time_up_title") : t("quiz_complete_title")}
+            </Text>
+            <Text style={styles.summaryScore} testID="quiz-summary-score">
               {result?.score} / {result?.total}
             </Text>
+            {result?.timed_out ? (
+              <Text style={styles.summaryNote} testID="quiz-time-up-note">
+                {t("quiz_time_up_body")}
+              </Text>
+            ) : null}
             <View style={[styles.pointsChip, row(isRTL)]}>
               <Ionicons name="star" size={14} color={colors.warning} />
               <Text style={styles.pointsText}>
@@ -191,18 +256,27 @@ export default function QuizScreen() {
               </Text>
             </View>
             <View style={{ gap: spacing.sm, alignSelf: "stretch", marginTop: spacing.md }}>
-              <PrimaryButton
-                label={t("retry_quiz")}
-                variant="outline"
-                testID="quiz-retry-button"
-                onPress={() => {
-                  setIndex(0);
-                  setAnswers({});
-                  setRevealed(false);
-                  setShowSummary(false);
-                  setResult(null);
-                }}
-              />
+              {result?.timed_out ? null : (
+                <PrimaryButton
+                  label={t("retry_quiz")}
+                  variant="outline"
+                  testID="quiz-retry-button"
+                  onPress={() => {
+                    setIndex(0);
+                    setAnswers({});
+                    setRevealed(false);
+                    setShowSummary(false);
+                    setResult(null);
+                    autoSubmittedRef.current = false;
+                    if (isTimed) {
+                      setSession(null);
+                      setSecondsLeft(null);
+                      startedRef.current = true;
+                      startTimed.mutate();
+                    }
+                  }}
+                />
+              )}
               <PrimaryButton
                 label={t("done")}
                 testID="quiz-done-button"
@@ -276,7 +350,17 @@ const useStyles = makeStyles((colors) => ({
     justifyContent: "center",
   },
   scoreText: { fontSize: 26, fontWeight: "800" },
-  summaryTitle: { fontSize: 20, fontWeight: "800", color: colors.onSurface },
+  summaryTitle: { fontSize: 20, fontWeight: "800", color: colors.onSurface, textAlign: "center" },
+  summaryNote: { fontSize: 13, lineHeight: 19, color: colors.muted, textAlign: "center" },
+  timerChip: {
+    alignItems: "center",
+    gap: 5,
+    paddingHorizontal: spacing.sm + 2,
+    height: 34,
+    borderRadius: radius.pill,
+    backgroundColor: colors.brandTertiary,
+  },
+  timerText: { fontSize: 13, fontWeight: "800", color: colors.brandPrimary },
   summaryScore: { fontSize: 15, color: colors.muted },
   pointsChip: { backgroundColor: colors.surfaceTertiary, borderRadius: radius.pill, paddingHorizontal: 12, paddingVertical: 6, gap: 6, alignItems: "center" },
   pointsText: { color: colors.onSurface, fontWeight: "700", fontSize: 13 },

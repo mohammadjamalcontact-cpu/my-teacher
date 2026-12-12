@@ -34,10 +34,13 @@ from emergentintegrations.llm.openai import OpenAISpeechToText
 from models import (
     BaseDocument,
     LessonDoc,
+    MistakeDoc,
     NotificationDoc,
     PhraseDoc,
     PronunciationAttemptDoc,
+    QuizAnswerRecord,
     QuizAttemptDoc,
+    QuizSessionDoc,
     SessionDoc,
     TutorChatDoc,
     TutorMessageDoc,
@@ -87,6 +90,19 @@ INDEXES: Dict[str, List[IndexModel]] = {
     "quiz_attempts": [
         IndexModel([("user_id", ASCENDING)], name="user_id"),
         IndexModel([("quiz_id", ASCENDING)], name="quiz_id"),
+    ],
+    "quiz_sessions": [
+        IndexModel([("session_id", ASCENDING)], name="session_id", unique=True),
+        IndexModel([("user_id", ASCENDING), ("quiz_id", ASCENDING)], name="user_quiz"),
+    ],
+    "mistakes": [
+        IndexModel(
+            [("user_id", ASCENDING), ("quiz_id", ASCENDING), ("question_id", ASCENDING)],
+            name="user_quiz_question",
+            unique=True,
+        ),
+        IndexModel([("user_id", ASCENDING), ("status", ASCENDING)], name="user_status"),
+        IndexModel([("mistake_id", ASCENDING)], name="mistake_id", unique=True),
     ],
     "pronunciation_phrases": [
         IndexModel([("phrase_id", ASCENDING)], name="phrase_id", unique=True),
@@ -393,6 +409,8 @@ async def delete_me(input: DeleteAccountInput, user: dict = Depends(get_current_
     await db.tutor_messages.delete_many({"chat_id": {"$in": chat_ids}})
     await db.tutor_chats.delete_many({"user_id": uid})
     await db.quiz_attempts.delete_many({"user_id": uid})
+    await db.quiz_sessions.delete_many({"user_id": uid})
+    await db.mistakes.delete_many({"user_id": uid})
     await db.pronunciation_attempts.delete_many({"user_id": uid})
     await db.lesson_progress.delete_many({"user_id": uid})
     await db.notifications.delete_many({"user_id": uid})
@@ -483,11 +501,14 @@ async def my_progress(user: dict = Depends(get_current_user)):
     by_id = {l["lesson_id"]: l for l in lessons}
 
     attempts = await db.quiz_attempts.find({"user_id": user["user_id"]}, {"_id": 0}).sort("created_at", -1).to_list(200)
+    # A timed attempt that ran out of time is kept as a record, but it is not a
+    # real score. Leave it out of the average and the mastery count.
+    scored = [a for a in attempts if not a.get("timed_out")]
     quizzes_taken = len({a["quiz_id"] for a in attempts})
-    avg = round(100 * sum(a["score"] / max(a["total"], 1) for a in attempts) / len(attempts)) if attempts else 0
+    avg = round(100 * sum(a["score"] / max(a["total"], 1) for a in scored) / len(scored)) if scored else 0
 
     # Quizzes answered with 80% or more (used by the Milestones screen).
-    mastered = {a["quiz_id"] for a in attempts if a["score"] / max(a["total"], 1) >= 0.8}
+    mastered = {a["quiz_id"] for a in scored if a["score"] / max(a["total"], 1) >= 0.8}
     quizzes_mastered = len(mastered)
 
     pron_attempts = await db.pronunciation_attempts.count_documents({"user_id": user["user_id"]})
@@ -629,6 +650,7 @@ async def list_quizzes(level: str = "", lesson_id: str = "", user: dict = Depend
                 "subject": d["subject"],
                 "lesson_id": d.get("lesson_id"),
                 "question_count": len(d.get("questions", [])),
+                "time_limit_seconds": int(d.get("time_limit_seconds") or TIMED_QUIZ_DEFAULT_SECONDS),
                 "best_score": best.get(d["quiz_id"], 0),
             }
             for d in docs
@@ -657,12 +679,91 @@ async def get_quiz(quiz_id: str, user: dict = Depends(get_current_user)):
         "title_ar": doc.get("title_ar", ""),
         "level": doc["level"],
         "subject": doc["subject"],
+        "time_limit_seconds": int(doc.get("time_limit_seconds") or TIMED_QUIZ_DEFAULT_SECONDS),
         "questions": questions,
     }
 
 
+TIMED_QUIZ_DEFAULT_SECONDS = 300
+SUBMIT_GRACE_SECONDS = 15  # network time for the automatic submit at zero
+MISTAKE_STATUSES = ("new", "needs_practice", "mastered")
+
+
 class QuizSubmitInput(BaseModel):
     answers: List[Dict[str, Any]]  # [{question_id, answer_index}]
+    session_id: Optional[str] = None  # timed runs only
+
+
+@app.post("/api/quizzes/{quiz_id}/start")
+async def start_quiz(quiz_id: str, user: dict = Depends(get_current_user)):
+    """Open a timed run. The server sets the deadline and keeps it."""
+    doc = await db.quizzes.find_one({"quiz_id": quiz_id, "published": True, "deleted_at": None}, {"_id": 0})
+    if not doc or not doc.get("questions"):
+        raise HTTPException(status_code=404, detail="Quiz not found")
+    limit = int(doc.get("time_limit_seconds") or TIMED_QUIZ_DEFAULT_SECONDS)
+    now_ts = time.time()
+    open_session = await db.quiz_sessions.find_one(
+        {"user_id": user["user_id"], "quiz_id": quiz_id, "submitted": False, "deadline_ts": {"$gt": now_ts}},
+        {"_id": 0},
+    )
+    if open_session:
+        return {
+            "session_id": open_session["session_id"],
+            "time_limit_seconds": open_session["time_limit_seconds"],
+            "deadline_at": datetime.fromtimestamp(open_session["deadline_ts"], timezone.utc).isoformat(),
+            "seconds_left": max(0, int(open_session["deadline_ts"] - now_ts)),
+        }
+    deadline_ts = now_ts + limit
+    session = QuizSessionDoc(
+        session_id=f"qs_{uuid.uuid4().hex[:12]}",
+        quiz_id=quiz_id,
+        user_id=user["user_id"],
+        time_limit_seconds=limit,
+        started_ts=now_ts,
+        deadline_ts=deadline_ts,
+    )
+    await db.quiz_sessions.insert_one(session.to_mongo())
+    return {
+        "session_id": session.session_id,
+        "time_limit_seconds": limit,
+        "deadline_at": datetime.fromtimestamp(deadline_ts, timezone.utc).isoformat(),
+        "seconds_left": limit,
+    }
+
+
+async def record_wrong_answers(user_id: str, quiz_id: str, wrong: List[Dict[str, Any]]) -> None:
+    """Save every wrong answer as a mistake the student can review later."""
+    now = utcnow()
+    for item in wrong:
+        existing = await db.mistakes.find_one(
+            {"user_id": user_id, "quiz_id": quiz_id, "question_id": item["question_id"]}, {"_id": 0}
+        )
+        if existing:
+            updates: Dict[str, Any] = {
+                "last_answer_index": item["answer_index"],
+                "last_attempted_at": now,
+                "updated_at": now,
+            }
+            if existing.get("status") == "mastered":
+                updates["status"] = "needs_practice"
+                updates["mastered_at"] = None
+            await db.mistakes.update_one(
+                {"mistake_id": existing["mistake_id"]}, {"$set": updates, "$inc": {"wrong_count": 1}}
+            )
+            continue
+        await db.mistakes.insert_one(
+            MistakeDoc(
+                mistake_id=f"mis_{uuid.uuid4().hex[:12]}",
+                user_id=user_id,
+                quiz_id=quiz_id,
+                question_id=item["question_id"],
+                status="new",
+                wrong_count=1,
+                review_count=0,
+                last_answer_index=item["answer_index"],
+                last_attempted_at=now,
+            ).to_mongo()
+        )
 
 
 @app.post("/api/quizzes/{quiz_id}/submit")
@@ -670,24 +771,108 @@ async def submit_quiz(quiz_id: str, input: QuizSubmitInput, user: dict = Depends
     doc = await db.quizzes.find_one({"quiz_id": quiz_id, "deleted_at": None}, {"_id": 0})
     if not doc:
         raise HTTPException(status_code=404, detail="Quiz not found")
-    key = {q["question_id"]: q["correct_index"] for q in doc.get("questions", [])}
-    score = sum(1 for a in input.answers if key.get(a.get("question_id")) == a.get("answer_index"))
-    total = len(doc.get("questions", []))
+    questions = {q["question_id"]: q for q in doc.get("questions", [])}
+    total = len(questions)
+    mode = "practice"
+    session: Optional[dict] = None
+
+    if input.session_id:
+        session = await db.quiz_sessions.find_one(
+            {"session_id": input.session_id, "user_id": user["user_id"]}, {"_id": 0}
+        )
+        if not session or session.get("quiz_id") != quiz_id:
+            raise HTTPException(status_code=404, detail="Timed session not found")
+        if session.get("submitted"):
+            raise HTTPException(status_code=409, detail="This quiz is already submitted")
+        mode = "timed"
+        now_ts = time.time()
+        if now_ts > float(session["deadline_ts"]) + SUBMIT_GRACE_SECONDS:
+            # The clock ran out before the answers arrived. Keep an honest record
+            # and give no points.
+            attempt_id = f"att_{uuid.uuid4().hex[:12]}"
+            await db.quiz_attempts.insert_one(
+                QuizAttemptDoc(
+                    attempt_id=attempt_id,
+                    quiz_id=quiz_id,
+                    user_id=user["user_id"],
+                    score=0,
+                    total=total,
+                    points_earned=0,
+                    mode="timed",
+                    session_id=session["session_id"],
+                    answers=[],
+                    timed_out=True,
+                    started_at=datetime.fromtimestamp(session["started_ts"], timezone.utc),
+                    submitted_at=utcnow(),
+                ).to_mongo()
+            )
+            await db.quiz_sessions.update_one(
+                {"session_id": session["session_id"]}, {"$set": {"submitted": True, "attempt_id": attempt_id}}
+            )
+            return {"score": 0, "total": total, "points_earned": 0, "timed_out": True, "attempt_id": attempt_id, "answers": []}
+
+    chosen: Dict[str, int] = {}
+    for item in input.answers:
+        question_id = item.get("question_id")
+        answer_index = item.get("answer_index")
+        if question_id in questions and question_id not in chosen and isinstance(answer_index, int):
+            chosen[question_id] = answer_index
+
+    records: List[Dict[str, Any]] = []
+    wrong: List[Dict[str, Any]] = []
+    score = 0
+    for question_id, question in questions.items():
+        correct_index = question["correct_index"]
+        answer_index = chosen.get(question_id)
+        is_correct = answer_index == correct_index
+        if is_correct:
+            score += 1
+        elif answer_index is not None:
+            wrong.append({"question_id": question_id, "answer_index": answer_index})
+        records.append(
+            QuizAnswerRecord(
+                question_id=question_id,
+                answer_index=answer_index,
+                correct_index=correct_index,
+                is_correct=is_correct,
+            ).model_dump()
+        )
+
     points_earned = score * 2
-    updates = touch_streak(user)
-    updates["points"] = user.get("points", 0) + points_earned
+    attempt_id = f"att_{uuid.uuid4().hex[:12]}"
     await db.quiz_attempts.insert_one(
         QuizAttemptDoc(
-            attempt_id=f"att_{uuid.uuid4().hex[:12]}",
+            attempt_id=attempt_id,
             quiz_id=quiz_id,
             user_id=user["user_id"],
             score=score,
             total=total,
             points_earned=points_earned,
+            mode=mode,
+            session_id=session["session_id"] if session else None,
+            answers=records,
+            timed_out=False,
+            started_at=datetime.fromtimestamp(session["started_ts"], timezone.utc) if session else None,
+            submitted_at=utcnow(),
         ).to_mongo()
     )
+    if session:
+        await db.quiz_sessions.update_one(
+            {"session_id": session["session_id"]}, {"$set": {"submitted": True, "attempt_id": attempt_id}}
+        )
+
+    updates = touch_streak(user)
+    updates["points"] = user.get("points", 0) + points_earned
     await db.users.update_one({"user_id": user["user_id"]}, {"$set": updates})
-    return {"score": score, "total": total, "points_earned": points_earned}
+    await record_wrong_answers(user["user_id"], quiz_id, wrong)
+    return {
+        "score": score,
+        "total": total,
+        "points_earned": points_earned,
+        "timed_out": False,
+        "attempt_id": attempt_id,
+        "answers": records,
+    }
 
 
 class QuizCheckInput(BaseModel):
@@ -706,6 +891,100 @@ async def check_quiz_answer(quiz_id: str, input: QuizCheckInput, user: dict = De
         raise HTTPException(status_code=404, detail="Question not found")
     correct_index = question["correct_index"]
     return {"correct": input.answer_index == correct_index, "correct_index": correct_index}
+
+
+# ------------------------------------------------------------------ mistakes
+
+
+@app.get("/api/mistakes")
+async def list_mistakes(status: str = "all", user: dict = Depends(get_current_user)):
+    """Every wrong answer this student still has to review."""
+    query: Dict[str, Any] = {"user_id": user["user_id"]}
+    if status in MISTAKE_STATUSES:
+        query["status"] = status
+    docs = await db.mistakes.find(query, {"_id": 0}).sort("updated_at", -1).to_list(200)
+    all_docs = await db.mistakes.find({"user_id": user["user_id"]}, {"_id": 0}).to_list(500)
+    counts = {key: 0 for key in MISTAKE_STATUSES}
+    for doc in all_docs:
+        if doc.get("status") in counts:
+            counts[doc["status"]] += 1
+    counts["total"] = len(all_docs)
+
+    quiz_ids = sorted({d["quiz_id"] for d in docs})
+    quizzes = {
+        q["quiz_id"]: q
+        for q in await db.quizzes.find({"quiz_id": {"$in": quiz_ids}}, {"_id": 0}).to_list(200)
+    }
+    items = []
+    for doc in docs:
+        quiz = quizzes.get(doc["quiz_id"])
+        if not quiz:
+            continue
+        question = next((q for q in quiz.get("questions", []) if q["question_id"] == doc["question_id"]), None)
+        if not question:
+            continue
+        items.append(
+            {
+                "mistake_id": doc["mistake_id"],
+                "quiz_id": doc["quiz_id"],
+                "quiz_title_en": quiz.get("title_en", ""),
+                "quiz_title_ar": quiz.get("title_ar", ""),
+                "subject": quiz.get("subject", ""),
+                "question_id": doc["question_id"],
+                "prompt_en": question["prompt_en"],
+                "prompt_ar": question["prompt_ar"],
+                "options_en": question["options_en"],
+                "options_ar": question["options_ar"],
+                "correct_index": question["correct_index"],
+                "explanation_en": question.get("explanation_en", ""),
+                "explanation_ar": question.get("explanation_ar", ""),
+                "my_answer_index": doc.get("last_answer_index"),
+                "status": doc.get("status", "new"),
+                "wrong_count": doc.get("wrong_count", 1),
+                "review_count": doc.get("review_count", 0),
+                "updated_at": serialize(doc.get("updated_at")),
+            }
+        )
+    return {"mistakes": items, "counts": counts}
+
+
+class MistakeReviewInput(BaseModel):
+    answer_index: int
+
+
+@app.post("/api/mistakes/{mistake_id}/review")
+async def review_mistake(mistake_id: str, input: MistakeReviewInput, user: dict = Depends(get_current_user)):
+    """Try one mistake again. A correct answer marks it mastered."""
+    doc = await db.mistakes.find_one({"mistake_id": mistake_id, "user_id": user["user_id"]}, {"_id": 0})
+    if not doc:
+        raise HTTPException(status_code=404, detail="Mistake not found")
+    quiz = await db.quizzes.find_one({"quiz_id": doc["quiz_id"]}, {"_id": 0})
+    question = None
+    if quiz:
+        question = next((q for q in quiz.get("questions", []) if q["question_id"] == doc["question_id"]), None)
+    if not question:
+        raise HTTPException(status_code=404, detail="This question is no longer available")
+    correct_index = question["correct_index"]
+    is_correct = input.answer_index == correct_index
+    now = utcnow()
+    updates: Dict[str, Any] = {
+        "review_count": doc.get("review_count", 0) + 1,
+        "last_answer_index": input.answer_index,
+        "last_attempted_at": now,
+        "updated_at": now,
+        "status": "mastered" if is_correct else "needs_practice",
+    }
+    if is_correct:
+        updates["mastered_at"] = now
+    await db.mistakes.update_one({"mistake_id": mistake_id}, {"$set": updates})
+    return {
+        "correct": is_correct,
+        "correct_index": correct_index,
+        "explanation_en": question.get("explanation_en", ""),
+        "explanation_ar": question.get("explanation_ar", ""),
+        "status": updates["status"],
+        "review_count": updates["review_count"],
+    }
 
 
 # ------------------------------------------------------------- pronunciation

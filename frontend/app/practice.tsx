@@ -19,8 +19,11 @@ type QuizSummary = {
   level: string;
   subject: string;
   question_count: number;
+  time_limit_seconds: number;
   best_score: number;
 };
+
+type MistakeCounts = { new: number; needs_practice: number; mastered: number; total: number };
 
 type Question = {
   question_id: string;
@@ -55,6 +58,12 @@ export default function PracticeScreen() {
   });
 
   const first = quizzes.data?.quizzes[0] ?? null;
+
+  const mistakes = useQuery<{ counts: MistakeCounts }>({
+    queryKey: ["mistakes"],
+    queryFn: () => api("/mistakes"),
+  });
+  const openMistakes = (mistakes.data?.counts.new ?? 0) + (mistakes.data?.counts.needs_practice ?? 0);
 
   const detail = useQuery<QuizDetail>({
     queryKey: ["quiz", first?.quiz_id],
@@ -200,7 +209,13 @@ export default function PracticeScreen() {
         <View style={[styles.modesRow, row(isRTL)]}>
           <Pressable
             testID="practice-timed"
-            onPress={() => showToast(t("not_ready"), "info")}
+            onPress={() => {
+              if (!first) {
+                showToast(t("no_quiz_yet"), "info");
+                return;
+              }
+              router.push(`/quiz/${first.quiz_id}?timed=1`);
+            }}
             style={({ pressed }) => [styles.modeDark, pressed && { opacity: 0.9 }]}
             accessibilityRole="button"
           >
@@ -209,13 +224,17 @@ export default function PracticeScreen() {
             </View>
             <View>
               <Text style={styles.modeDarkTitle}>{t("timed_quiz")}</Text>
-              <Text style={styles.modeDarkSub}>{t("not_ready")}</Text>
+              <Text style={styles.modeDarkSub} testID="practice-timed-sub">
+                {first
+                  ? `${first.question_count} ${t("questions")} · ${Math.round((first.time_limit_seconds ?? 300) / 60)} ${t("min_short")}`
+                  : t("no_quiz_yet")}
+              </Text>
             </View>
           </Pressable>
 
           <Pressable
             testID="practice-mistakes"
-            onPress={() => showToast(t("not_ready"), "info")}
+            onPress={() => router.push("/mistakes")}
             style={({ pressed }) => [styles.modeLight, pressed && { opacity: 0.9 }]}
             accessibilityRole="button"
           >
@@ -224,7 +243,9 @@ export default function PracticeScreen() {
             </View>
             <View>
               <Text style={styles.modeLightTitle}>{t("mistake_review")}</Text>
-              <Text style={styles.modeLightSub}>{t("not_ready")}</Text>
+              <Text style={styles.modeLightSub} testID="practice-mistakes-sub">
+                {openMistakes > 0 ? `${openMistakes} ${t("mn_open")}` : t("mn_all_clear")}
+              </Text>
             </View>
           </Pressable>
         </View>

@@ -134,8 +134,31 @@ class QuizDoc(BaseDocument):
     subject: str
     lesson_id: Optional[str] = None
     questions: List[QuizQuestion] = []
+    time_limit_seconds: int = 300
     published: bool = True
     deleted_at: Optional[datetime] = None
+    created_at: datetime = Field(default_factory=utcnow)
+
+
+class QuizAnswerRecord(BaseDocument):
+    question_id: str
+    answer_index: Optional[int] = None
+    correct_index: int
+    is_correct: bool
+
+
+class QuizSessionDoc(BaseDocument):
+    """One timed quiz run. The server sets the deadline; the phone cannot change it."""
+
+    session_id: str
+    quiz_id: str
+    user_id: str
+    time_limit_seconds: int
+    # Wall-clock seconds (UTC). Numbers keep the deadline check free of timezone bugs.
+    started_ts: float
+    deadline_ts: float
+    submitted: bool = False
+    attempt_id: Optional[str] = None
     created_at: datetime = Field(default_factory=utcnow)
 
 
@@ -146,7 +169,30 @@ class QuizAttemptDoc(BaseDocument):
     score: int
     total: int
     points_earned: int
+    mode: str = "practice"  # practice | timed
+    session_id: Optional[str] = None
+    answers: List[QuizAnswerRecord] = []
+    timed_out: bool = False
+    started_at: Optional[datetime] = None
+    submitted_at: Optional[datetime] = None
     created_at: datetime = Field(default_factory=utcnow)
+
+
+class MistakeDoc(BaseDocument):
+    """One wrong answer the student must review. Status moves new -> needs_practice -> mastered."""
+
+    mistake_id: str
+    user_id: str
+    quiz_id: str
+    question_id: str
+    status: str = "new"  # new | needs_practice | mastered
+    wrong_count: int = 1
+    review_count: int = 0
+    last_answer_index: Optional[int] = None
+    last_attempted_at: datetime = Field(default_factory=utcnow)
+    mastered_at: Optional[datetime] = None
+    created_at: datetime = Field(default_factory=utcnow)
+    updated_at: datetime = Field(default_factory=utcnow)
 
 
 # ------------------------------------------------------------- pronunciation
