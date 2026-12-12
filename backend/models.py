@@ -62,6 +62,8 @@ class UserDoc(BaseDocument):
     points: int = 0
     streak_count: int = 0
     last_active_date: Optional[str] = None
+    notif_streak: bool = True
+    notif_tutor: bool = True
     completed_lesson_ids: List[str] = []
     last_lesson_id: Optional[str] = None
     banned: bool = False
