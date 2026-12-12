@@ -3,7 +3,7 @@
 // the choices stay after a reload and on another device.
 import { Ionicons } from "@react-native-vector-icons/ionicons";
 import { useRouter } from "expo-router";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -66,16 +66,37 @@ export default function AccountNotificationsScreen() {
     }
     return init;
   });
+  const [savingKey, setSavingKey] = useState<PrefKey | null>(null);
+
+  useEffect(() => {
+    if (!user) return;
+    setPrefs((current) => {
+      const next = { ...current };
+      for (const row of ROWS) {
+        const value = me[row.key];
+        next[row.key] = typeof value === "boolean" ? value : row.defaultOn;
+      }
+      return next;
+    });
+  }, [user?.notif_learning, user?.notif_assignments, user?.notif_materials, user?.notif_announcements, user?.notif_email, user?.notif_streak, user?.notif_tutor]);
 
   if (!user) return null;
 
-  const toggle = (key: PrefKey) => {
-    const nextValue = !prefs[key];
-    const next = { ...prefs, [key]: nextValue };
-    setPrefs(next);
-    api("/users/me", { method: "PATCH", body: { [key]: nextValue } })
-      .then((fresh) => setUser(fresh as any))
-      .catch(() => showToast(t("error_generic"), "error"));
+  const toggle = async (key: PrefKey) => {
+    if (savingKey) return;
+    const previousValue = prefs[key];
+    const nextValue = !previousValue;
+    setPrefs((current) => ({ ...current, [key]: nextValue }));
+    setSavingKey(key);
+    try {
+      const fresh = await api("/users/me", { method: "PATCH", body: { [key]: nextValue } });
+      setUser(fresh as any);
+    } catch {
+      setPrefs((current) => ({ ...current, [key]: previousValue }));
+      showToast(t("error_generic"), "error");
+    } finally {
+      setSavingKey(null);
+    }
   };
 
   return (
@@ -120,7 +141,8 @@ export default function AccountNotificationsScreen() {
               <Pressable
                 key={item.key}
                 testID={item.testID}
-                onPress={() => toggle(item.key)}
+                onPress={() => void toggle(item.key)}
+                disabled={savingKey !== null}
                 accessibilityRole="switch"
                 accessibilityState={{ checked: on }}
                 style={({ pressed }) => [
