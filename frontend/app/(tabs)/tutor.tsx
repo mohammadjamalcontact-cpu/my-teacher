@@ -9,6 +9,7 @@ import { useRouter } from "expo-router";
 
 import { api, streamTutorMessage } from "@/src/api";
 import { useAuth } from "@/src/auth";
+import { Avatar } from "@/src/components/Avatar";
 import { row, txtAlign, useI18n } from "@/src/i18n";
 import { usesNativeTabs } from "@/src/navigation";
 import { makeStyles, radius, spacing, useTheme } from "@/src/theme";
@@ -172,7 +173,7 @@ export default function TutorScreen() {
         {/* Header */}
         <View style={[styles.headerRow, row(isRTL)]}>
           <View style={[styles.identity, row(isRTL)]}>
-            <View style={styles.avatar} accessibilityLabel={t("role_student")} />
+            <Avatar style={styles.avatar} label={t("role_student")} />
             <View style={{ flex: 1, minWidth: 0 }}>
               <Text style={[styles.eyebrow, txtAlign(isRTL)]}>{t("app_name")}</Text>
               <Text style={[styles.headline, txtAlign(isRTL)]} numberOfLines={1}>

@@ -2,16 +2,19 @@
 // Name, phone, country and city, and date of birth save to the server. The
 // email is the sign-in name, so it is shown but not editable here.
 import { Ionicons } from "@react-native-vector-icons/ionicons";
+import * as ImagePicker from "expo-image-picker";
 import { useRouter } from "expo-router";
 import { useState } from "react";
 import { Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { api } from "@/src/api";
-import { useAuth } from "@/src/auth";
+import { API_URL, api, getToken } from "@/src/api";
+import { useAuth, type AuthUser } from "@/src/auth";
+import { Avatar } from "@/src/components/Avatar";
 import { row, txtAlign, useI18n } from "@/src/i18n";
 import { makeStyles, radius, spacing, useTheme } from "@/src/theme";
 import { useToast } from "@/src/toast";
+import { uploadForm } from "@/src/utils/upload";
 
 type AccountUser = {
   name: string;
@@ -36,8 +39,74 @@ export default function PersonalInfoScreen() {
   const [location, setLocation] = useState(me?.location ?? "");
   const [birthday, setBirthday] = useState(me?.birthday ?? "");
   const [saving, setSaving] = useState(false);
+  const [photoBusy, setPhotoBusy] = useState(false);
 
   if (!user) return null;
+
+  // Pick a photo, send it to the server, and show it on every screen.
+  const changePhoto = async () => {
+    if (photoBusy) return;
+    try {
+      const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!permission.granted) {
+        showToast(t("photo_permission"), "error");
+        return;
+      }
+      const picked = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ["images"],
+        allowsEditing: true,
+        aspect: [1, 1],
+        quality: 0.6,
+      });
+      if (picked.canceled || !picked.assets?.length) return;
+      const asset = picked.assets[0];
+
+      setPhotoBusy(true);
+      const token = await getToken();
+      const res = await uploadForm(`${API_URL}/users/me/avatar`, {
+        headers: { Authorization: `Bearer ${token}` },
+        files: {
+          image: {
+            uri: asset.uri,
+            name: asset.fileName || "photo.jpg",
+            mimeType: asset.mimeType || "image/jpeg",
+          },
+        },
+      });
+      if (res.status === 413) {
+        showToast(t("photo_too_large"), "error");
+        return;
+      }
+      if (res.status === 400) {
+        showToast(t("photo_wrong_type"), "error");
+        return;
+      }
+      if (!res.ok) {
+        showToast(t("error_generic"), "error");
+        return;
+      }
+      setUser((await res.json()) as AuthUser);
+      showToast(t("photo_updated"), "success");
+    } catch {
+      showToast(t("error_generic"), "error");
+    } finally {
+      setPhotoBusy(false);
+    }
+  };
+
+  const removePhoto = async () => {
+    if (photoBusy) return;
+    setPhotoBusy(true);
+    try {
+      const fresh = await api("/users/me/avatar", { method: "DELETE" });
+      setUser(fresh as AuthUser);
+      showToast(t("photo_removed"), "success");
+    } catch {
+      showToast(t("error_generic"), "error");
+    } finally {
+      setPhotoBusy(false);
+    }
+  };
 
   const save = async () => {
     if (!name.trim() || saving) return;
@@ -122,17 +191,31 @@ export default function PersonalInfoScreen() {
 
         {/* Photo */}
         <View style={[styles.card, styles.photoCard, row(isRTL)]}>
-          <View style={styles.avatar} accessibilityLabel={t("profile_picture")} />
+          <Avatar style={styles.avatar} label={t("profile_picture")} testID="info-avatar" />
           <View style={{ gap: spacing.xs }}>
             <Text style={[styles.photoTitle, txtAlign(isRTL)]}>{t("profile_picture")}</Text>
             <Pressable
               testID="info-change-photo"
-              onPress={() => showToast(t("not_ready"), "info")}
-              style={({ pressed }) => [styles.photoButton, pressed && { opacity: 0.85 }]}
+              onPress={changePhoto}
+              disabled={photoBusy}
+              style={({ pressed }) => [styles.photoButton, (pressed || photoBusy) && { opacity: 0.7 }]}
               accessibilityRole="button"
             >
-              <Text style={styles.photoButtonText}>{t("change_photo")}</Text>
+              <Text style={styles.photoButtonText}>
+                {photoBusy ? t("photo_uploading") : t("change_photo")}
+              </Text>
             </Pressable>
+            {user.avatar_url ? (
+              <Pressable
+                testID="info-remove-photo"
+                onPress={removePhoto}
+                disabled={photoBusy}
+                style={({ pressed }) => [styles.photoButton, (pressed || photoBusy) && { opacity: 0.7 }]}
+                accessibilityRole="button"
+              >
+                <Text style={styles.photoButtonText}>{t("remove_photo")}</Text>
+              </Pressable>
+            ) : null}
           </View>
         </View>
 

@@ -9,6 +9,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { api } from "@/src/api";
 import { useAuth } from "@/src/auth";
+import { Avatar } from "@/src/components/Avatar";
 import { EmptyState, ErrorState, SkeletonCard } from "@/src/components/ui";
 import { row, txtAlign, useI18n } from "@/src/i18n";
 import { usesNativeTabs } from "@/src/navigation";
@@ -149,7 +150,7 @@ export default function LibraryScreen() {
         {/* Header */}
         <View style={[styles.headerRow, row(isRTL)]}>
           <View style={[styles.identity, row(isRTL)]}>
-            <View style={styles.avatar} accessibilityLabel={t("role_student")} />
+            <Avatar style={styles.avatar} label={t("role_student")} />
             <View style={{ flex: 1, minWidth: 0 }}>
               <Text style={[styles.role, txtAlign(isRTL)]}>{t("role_student")}</Text>
               <Text style={[styles.headline, txtAlign(isRTL)]} numberOfLines={1}>

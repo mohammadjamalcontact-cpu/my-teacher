@@ -8,6 +8,11 @@ const BASE = process.env.EXPO_PUBLIC_BACKEND_URL ?? "";
 export const API_URL = `${BASE}/api`;
 export const TOKEN_KEY = "auth_token";
 
+/** Full URL for a path the server sent back, e.g. an avatar "/api/avatars/av_1a2b". */
+export function absoluteUrl(path: string): string {
+  return /^https?:\/\//.test(path) ? path : `${BASE}${path}`;
+}
+
 export class ApiError extends Error {
   status: number;
   constructor(status: number, message: string) {

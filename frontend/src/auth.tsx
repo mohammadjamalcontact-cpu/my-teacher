@@ -15,6 +15,7 @@ export type AuthUser = {
   streak_count: number;
   notif_streak: boolean;
   notif_tutor: boolean;
+  avatar_url?: string | null;
   created_at?: string | null;
 };
 

@@ -39,8 +39,12 @@ Goal for tomorrow: finish the parts that show "Not ready yet", and fix the parts
   - Note: only these two test files exist in `backend/tests`, so the full suite is 16 tests. Other endpoints have no tests; a manual smoke check of `/api/auth/me`, `/api/lessons`, `/api/quizzes`, `/api/users/me/progress`, `/api/mistakes` and `/api/notifications` returned 200.
 
 ### 4. Profile picture
-- Today: the button shows "Not ready yet".
-- Add: pick a photo from the phone (`expo-image-picker`), upload it to the server, show it on Home, Library, and Profile.
+- DONE (13 Dec, checked in the web preview): the student picks a photo, it saves on the server, and it shows on Home, Library, Tutor, Profile and My Account.
+  - Backend: `POST /api/users/me/avatar` (multipart, JPEG/PNG/WebP, 2 MB limit, bytes checked, not the file name), `DELETE /api/users/me/avatar`, and `GET /api/avatars/{id}`. The bytes live in the `user_avatars` collection, so a new phone still shows the photo. One picture per student. The URL has a random id, so a new photo is never an old cache. Account deletion removes the photo.
+  - Frontend: `expo-image-picker` opens the phone gallery (`allowsEditing`, 1:1, quality 0.6). The upload uses `uploadForm` with the token. `src/components/Avatar.tsx` shows the photo on every screen and the empty circle when there is none. Personal Info has "Change photo" and "Remove photo".
+  - Tests: `backend/tests/test_profile_picture.py` (6 passed) — save and show, bad file refused, 2 MB limit, replace deletes the old bytes, remove clears it, sign-in needed. Full backend suite: 22 passed.
+  - Preview check: signed in, uploaded a 128×128 PNG, saw it in Personal Info, Profile, Home and Library. "Remove photo" cleared it and showed the toast. A second upload replaced it.
+- Still missing: the photo has no separate crop screen and the app does not shrink very large photos on the phone before upload; the 2 MB server limit does the check.
 
 ### 5. Real notifications for students
 - Today: the 5 switches save on the server, but the server sends nothing. No push, no email.

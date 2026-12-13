@@ -5,6 +5,7 @@ lessons, quizzes, pronunciation scoring via OpenAI Speech-to-Text,
 notifications and an admin area.
 """
 import asyncio
+import base64
 import difflib
 import json
 import logging
@@ -23,7 +24,7 @@ import jwt
 from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import StreamingResponse
+from fastapi.responses import Response, StreamingResponse
 from motor.motor_asyncio import AsyncIOMotorClient
 from pymongo import ASCENDING, DESCENDING, IndexModel
 from pymongo.errors import DuplicateKeyError
@@ -45,6 +46,7 @@ from models import (
     SessionDoc,
     TutorChatDoc,
     TutorMessageDoc,
+    UserAvatarDoc,
     UserDoc,
     serialize,
     utcnow,
@@ -87,6 +89,10 @@ INDEXES: Dict[str, List[IndexModel]] = {
     "quizzes": [
         IndexModel([("quiz_id", ASCENDING)], name="quiz_id", unique=True),
         IndexModel([("lesson_id", ASCENDING)], name="lesson_id"),
+    ],
+    "user_avatars": [
+        IndexModel([("avatar_id", ASCENDING)], name="avatar_id", unique=True),
+        IndexModel([("user_id", ASCENDING)], name="user_id"),
     ],
     "quiz_attempts": [
         IndexModel([("user_id", ASCENDING)], name="user_id"),
@@ -188,6 +194,7 @@ def public_user(user: dict) -> dict:
         "notif_email": user.get("notif_email", False),
         "notif_streak": user.get("notif_streak", True),
         "notif_tutor": user.get("notif_tutor", True),
+        "avatar_url": user.get("avatar_url") or None,
         "provider": user.get("provider", "password"),
         "created_at": serialize(user.get("created_at")),
     }
@@ -415,6 +422,7 @@ async def delete_me(input: DeleteAccountInput, user: dict = Depends(get_current_
     await db.pronunciation_attempts.delete_many({"user_id": uid})
     await db.lesson_progress.delete_many({"user_id": uid})
     await db.notifications.delete_many({"user_id": uid})
+    await db.user_avatars.delete_many({"user_id": uid})
     await db.user_sessions.delete_many({"user_id": uid})
     await db.users.delete_one({"user_id": uid})
     return {"ok": True}
@@ -492,6 +500,79 @@ async def update_me(input: ProfileUpdate, user: dict = Depends(get_current_user)
         await db.users.update_one({"user_id": user["user_id"]}, {"$set": updates})
     fresh = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0})
     return public_user(fresh)
+
+
+# ------------------------------------------------------------- profile picture
+# The picture lives in MongoDB, not on the phone and not on the disk of one server.
+# The URL contains a random id, so a replaced picture is never served from a cache.
+
+AVATAR_MAX_BYTES = 2 * 1024 * 1024
+
+
+def detect_image_type(data: bytes) -> Optional[str]:
+    """Trust the bytes, not the file name the phone sends."""
+    if data.startswith(b"\xff\xd8\xff"):
+        return "image/jpeg"
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    return None
+
+
+@app.post("/api/users/me/avatar")
+async def upload_avatar(
+    image: UploadFile = File(...),
+    user: dict = Depends(get_current_user),
+):
+    uid = user["user_id"]
+    data = await image.read(AVATAR_MAX_BYTES + 1)
+    if not data:
+        raise HTTPException(status_code=400, detail="The photo is empty")
+    if len(data) > AVATAR_MAX_BYTES:
+        raise HTTPException(status_code=413, detail="The photo is too large. The limit is 2 MB")
+    mime = detect_image_type(data)
+    if not mime:
+        raise HTTPException(status_code=400, detail="Use a JPEG, PNG or WebP photo")
+
+    avatar_id = f"av_{uuid.uuid4().hex}"
+    doc = UserAvatarDoc(
+        avatar_id=avatar_id,
+        user_id=uid,
+        mime=mime,
+        data=base64.b64encode(data).decode("ascii"),
+        size_bytes=len(data),
+    )
+    await db.user_avatars.insert_one(doc.to_mongo())
+    # One picture per student: drop the old bytes after the new ones are safe.
+    await db.user_avatars.delete_many({"user_id": uid, "avatar_id": {"$ne": avatar_id}})
+    await db.users.update_one(
+        {"user_id": uid},
+        {"$set": {"avatar_url": f"/api/avatars/{avatar_id}", "avatar_updated_at": utcnow()}},
+    )
+    fresh = await db.users.find_one({"user_id": uid}, {"_id": 0})
+    return public_user(fresh)
+
+
+@app.delete("/api/users/me/avatar")
+async def delete_avatar(user: dict = Depends(get_current_user)):
+    uid = user["user_id"]
+    await db.user_avatars.delete_many({"user_id": uid})
+    await db.users.update_one({"user_id": uid}, {"$unset": {"avatar_url": ""}})
+    fresh = await db.users.find_one({"user_id": uid}, {"_id": 0})
+    return public_user(fresh)
+
+
+@app.get("/api/avatars/{avatar_id}")
+async def get_avatar(avatar_id: str):
+    doc = await db.user_avatars.find_one({"avatar_id": avatar_id}, {"_id": 0})
+    if not doc:
+        raise HTTPException(status_code=404, detail="Photo not found")
+    return Response(
+        content=base64.b64decode(doc["data"]),
+        media_type=doc.get("mime", "image/jpeg"),
+        headers={"Cache-Control": "public, max-age=31536000, immutable"},
+    )
 
 
 @app.get("/api/users/me/progress")

@@ -9,6 +9,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { api } from "@/src/api";
 import { useAuth } from "@/src/auth";
+import { Avatar } from "@/src/components/Avatar";
 import { PrimaryButton } from "@/src/components/ui";
 import { row, txtAlign, useI18n, type Lang } from "@/src/i18n";
 import { usesNativeTabs } from "@/src/navigation";
@@ -160,7 +161,7 @@ export default function ProfileScreen() {
       >
         {/* Hero */}
         <View style={styles.hero}>
-          <View style={styles.avatar} accessibilityLabel={t("profile_title")} />
+          <Avatar style={styles.avatar} label={t("profile_title")} testID="profile-avatar" />
           <View style={{ alignItems: "center", gap: 2 }}>
             <Text style={styles.name}>{user.name}</Text>
             <Text style={styles.heroSub}>

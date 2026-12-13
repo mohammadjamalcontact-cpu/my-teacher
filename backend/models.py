@@ -64,6 +64,8 @@ class UserDoc(BaseDocument):
     last_active_date: Optional[str] = None
     notif_streak: bool = True
     notif_tutor: bool = True
+    # Relative path of the profile picture, e.g. "/api/avatars/av_1a2b". None = no picture.
+    avatar_url: Optional[str] = None
     completed_lesson_ids: List[str] = []
     last_lesson_id: Optional[str] = None
     banned: bool = False
@@ -75,6 +77,17 @@ class SessionDoc(BaseDocument):
     user_id: str
     created_at: datetime = Field(default_factory=utcnow)
     expires_at: datetime
+
+
+class UserAvatarDoc(BaseDocument):
+    """One profile picture. The bytes live in the database, so a new phone still shows it."""
+
+    avatar_id: str
+    user_id: str
+    mime: str  # image/jpeg | image/png | image/webp
+    data: str  # base64 of the image bytes
+    size_bytes: int
+    created_at: datetime = Field(default_factory=utcnow)
 
 
 # ------------------------------------------------------------------- lessons

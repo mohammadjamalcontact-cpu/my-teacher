@@ -7,6 +7,7 @@ import { Pressable, ScrollView, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { useAuth } from "@/src/auth";
+import { Avatar } from "@/src/components/Avatar";
 import { row, txtAlign, useI18n } from "@/src/i18n";
 import { makeStyles, radius, spacing, useTheme } from "@/src/theme";
 import { useToast } from "@/src/toast";
@@ -107,7 +108,7 @@ export default function AccountScreen() {
         {/* Overview */}
         <View style={styles.overviewCard}>
           <View style={[styles.identityRow, row(isRTL)]}>
-            <View style={styles.avatar} />
+            <Avatar style={styles.avatar} label={t("profile_picture")} />
             <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
               <View style={[styles.nameRow, row(isRTL)]}>
                 <Text style={styles.name} numberOfLines={1}>
