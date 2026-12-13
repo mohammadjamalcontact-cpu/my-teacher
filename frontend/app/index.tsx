@@ -1,5 +1,5 @@
-import { Redirect } from "expo-router";
+import PrototypeScreen from "@/src/screens/PrototypeScreen";
 
 export default function Index() {
-  return <Redirect href="/(tabs)" />;
+  return <PrototypeScreen />;
 }

@@ -11,7 +11,6 @@ import { api } from "@/src/api";
 import { useAuth } from "@/src/auth";
 import { row, txtAlign, useI18n, type Lang } from "@/src/i18n";
 import { makeStyles, radius, spacing, useTheme } from "@/src/theme";
-import { useToast } from "@/src/toast";
 
 type LibTab = "all" | "books" | "courses";
 
@@ -22,7 +21,6 @@ export default function PersonalDetailsScreen() {
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const queryClient = useQueryClient();
-  const showToast = useToast();
   const { user, setUser, signOut } = useAuth();
 
   const [libTab, setLibTab] = useState<LibTab>("all");
@@ -113,22 +111,22 @@ export default function PersonalDetailsScreen() {
 
           <View style={[styles.shelfButtons, row(isRTL)]}>
             <Pressable
-              testID="details-upload-book"
-              onPress={() => showToast(t("not_ready"), "info")}
+              testID="details-browse-library"
+              onPress={() => router.push("/library")}
               style={({ pressed }) => [styles.shelfPrimary, row(isRTL), pressed && { opacity: 0.9 }]}
               accessibilityRole="button"
             >
-              <Ionicons name="cloud-upload-outline" size={14} color={colors.onBrandPrimary} />
-              <Text style={styles.shelfPrimaryText}>{t("upload_book")}</Text>
+              <Ionicons name="book-outline" size={14} color={colors.onBrandPrimary} />
+              <Text style={styles.shelfPrimaryText}>{t("browse_library")}</Text>
             </Pressable>
             <Pressable
-              testID="details-create-course"
-              onPress={() => showToast(t("not_ready"), "info")}
+              testID="details-saved-lessons"
+              onPress={() => router.push("/library?tab=saved")}
               style={({ pressed }) => [styles.shelfSecondary, row(isRTL), pressed && { opacity: 0.9 }]}
               accessibilityRole="button"
             >
-              <Ionicons name="add" size={14} color={colors.onSurface} />
-              <Text style={styles.shelfSecondaryText}>{t("create_course")}</Text>
+              <Ionicons name="bookmark-outline" size={14} color={colors.onSurface} />
+              <Text style={styles.shelfSecondaryText}>{t("saved_lessons")}</Text>
             </Pressable>
           </View>
         </View>
@@ -232,23 +230,6 @@ export default function PersonalDetailsScreen() {
               );
             })}
           </View>
-        </View>
-
-        {/* Calculator */}
-        <View style={[styles.card, row(isRTL)]}>
-          <View style={{ flex: 1, minWidth: 0 }}>
-            <Text style={[styles.cardTitle, txtAlign(isRTL)]}>{t("calculator")}</Text>
-            <Text style={[styles.cardSub, txtAlign(isRTL)]}>{t("calculator_sub")}</Text>
-          </View>
-          <Pressable
-            testID="details-calculator-toggle"
-            onPress={() => showToast(t("not_ready"), "info")}
-            style={styles.switchTrack}
-            accessibilityRole="switch"
-            accessibilityState={{ checked: false }}
-          >
-            <View style={styles.switchKnob} />
-          </Pressable>
         </View>
 
         {/* Study level */}

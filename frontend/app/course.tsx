@@ -3,7 +3,7 @@
 // resources.
 import { Ionicons } from "@react-native-vector-icons/ionicons";
 import { useLocalSearchParams, useRouter } from "expo-router";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { Image, Pressable, ScrollView, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -43,6 +43,7 @@ export default function CourseScreen() {
   const subject = typeof params.subject === "string" ? params.subject : "";
 
   const [tab, setTab] = useState<Tab>("modules");
+  const queryClient = useQueryClient();
 
   const query = useQuery<{ lessons: Lesson[] }>({
     queryKey: ["lessons", "course", subject],
@@ -50,6 +51,33 @@ export default function CourseScreen() {
   });
 
   const lessons = query.data?.lessons ?? [];
+
+  // The bookmark saves every lesson of this subject on the server, so it also
+  // appears in Library → Saved on another device.
+  const savedQuery = useQuery<{ lesson_ids: string[] }>({
+    queryKey: ["saved-lessons"],
+    queryFn: () => api("/me/saved-lessons"),
+  });
+  const savedIds = savedQuery.data?.lesson_ids ?? [];
+  const allSaved = lessons.length > 0 && lessons.every((l) => savedIds.includes(l.lesson_id));
+
+  const toggleSaved = useMutation({
+    mutationFn: async () => {
+      await Promise.all(
+        lessons.map((lesson) =>
+          allSaved
+            ? api(`/me/saved-lessons/${lesson.lesson_id}`, { method: "DELETE" })
+            : api(`/me/saved-lessons/${lesson.lesson_id}`, { method: "PUT" }),
+        ),
+      );
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["saved-lessons"] });
+      showToast(allSaved ? t("course_unsaved") : t("course_saved"), "success");
+    },
+    onError: () => showToast(t("error_generic"), "error"),
+  });
+
   const doneCount = lessons.filter((l) => l.completed).length;
   const percent = lessons.length ? Math.round((100 * doneCount) / lessons.length) : 0;
   const hero = lessons.find((l) => !!l.thumbnail_url) ?? lessons[0] ?? null;
@@ -105,12 +133,18 @@ export default function CourseScreen() {
 
           <Pressable
             testID="course-bookmark"
-            onPress={() => showToast(t("not_ready"), "info")}
+            onPress={() => toggleSaved.mutate()}
+            disabled={lessons.length === 0 || toggleSaved.isPending}
             style={({ pressed }) => [styles.roundButton, pressed && { opacity: 0.85 }]}
             accessibilityRole="button"
-            accessibilityLabel={t("course_details")}
+            accessibilityState={{ selected: allSaved }}
+            accessibilityLabel={allSaved ? t("unsave_lesson") : t("save_lesson")}
           >
-            <Ionicons name="bookmark-outline" size={18} color={colors.onSurface} />
+            <Ionicons
+              name={allSaved ? "bookmark" : "bookmark-outline"}
+              size={18}
+              color={allSaved ? colors.brandPrimary : colors.onSurface}
+            />
           </Pressable>
         </View>
 

@@ -1,142 +1,146 @@
-# StudentHub — To-Do List for Tomorrow
+# StudentHub — verified to-do list
 
-App today: every design page is in the app, in light and dark mode. Most features work with real data. All work is saved in GitHub (commit `21be8f5`, branch `main`).
+Checked against the code and GitHub on 13 Dec 2026. A task counts as done only
+when the code is on a branch and its tests pass.
 
-Goal for tomorrow: finish the parts that show "Not ready yet", and fix the parts that are not good for real students yet.
+## Repository state
 
----
-
-## P0 — Do first (students will hit these)
-
-### 1. Real voice in the Voice Tutor
-- Today: the voice, speed, mute, and camera buttons show "Not ready yet". The tutor chat is text only.
-- Add: microphone recording (`expo-audio` is already in the app), speech-to-text, and voice playback.
-- Students can talk to the AI Tutor with their voice. This is the biggest missing feature.
-
-### 2. Move student data from the phone to the server
-- Today, these stay only on one device:
-  - Notes (`notes_<user_id>`)
-  - Glossary terms the student adds (`glossary_<user_id>`)
-  - Learned words, custom categories, collections
-  - Study groups the student creates
-  - Planner blocks (`planner_sessions_<user_id>`)
-  - Study goals (`study_goals_<user_id>`)
-  - Saved lessons (`saved_lessons_<user_id>`)
-  - Recent searches (`search_recent_<user_id>`)
-  - Appearance choices (theme, large font, reduced motion)
-- Problem: a student changes phone, loses the phone, or reinstalls the app → all of this is lost.
-- Add server tables + endpoints for: notes, glossary terms, saved lessons, planner, goals. Move the data there. Keep the phone copy as a cache only.
-
-### 3. Learn from mistakes + timed quizzes (Practice page)
-- DONE (13 Dec, verified): the two cards on Practice now open real screens.
-  - Timed quiz: the server sets the deadline (`POST /api/quizzes/{id}/start`). The app shows a countdown and submits at zero. A late submit is saved as timed out with 0 points. `main` is not touched; the work is on branch `feature/timed-quizzes-mistakes`.
-  - Every answer is saved in `quiz_attempts` (`answers`, `mode`, `timed_out`).
-  - Wrong answers become `mistakes` rows: `new` → `needs_practice` → `mastered`.
-  - New screen `/mistakes` with filters, the reason for each answer, and a retry button.
-  - Backend tests: `backend/tests/test_timed_quiz_mistakes.py` (12 passed) and `backend/tests/test_quiz_races_and_recovery.py` (4 passed). Full suite: 16 passed.
-  - Safety checks (13 Dec): a student cannot submit another student's session (404). Four fast submits of one session give one attempt and one mistake (1 × 200, 3 × 409). A refresh gets the same session and the time left on the server. Reviewing one mistake 3 times keeps one record and sets `review_count` to 3.
-- Still missing: a timed quiz always opens the first quiz. Add a quiz picker later if students want another subject. Also, a refresh keeps the countdown but clears the answers picked so far.
-  - Note: only these two test files exist in `backend/tests`, so the full suite is 16 tests. Other endpoints have no tests; a manual smoke check of `/api/auth/me`, `/api/lessons`, `/api/quizzes`, `/api/users/me/progress`, `/api/mistakes` and `/api/notifications` returned 200.
-
-### 4. Profile picture
-- DONE (13 Dec, checked in the web preview): the student picks a photo, it saves on the server, and it shows on Home, Library, Tutor, Profile and My Account.
-  - Backend: `POST /api/users/me/avatar` (multipart, JPEG/PNG/WebP, 2 MB limit, bytes checked, not the file name), `DELETE /api/users/me/avatar`, and `GET /api/avatars/{id}`. The bytes live in the `user_avatars` collection, so a new phone still shows the photo. One picture per student. The URL has a random id, so a new photo is never an old cache. Account deletion removes the photo.
-  - Frontend: `expo-image-picker` opens the phone gallery (`allowsEditing`, 1:1, quality 0.6). The upload uses `uploadForm` with the token. `src/components/Avatar.tsx` shows the photo on every screen and the empty circle when there is none. Personal Info has "Change photo" and "Remove photo".
-  - Tests: `backend/tests/test_profile_picture.py` (6 passed) — save and show, bad file refused, 2 MB limit, replace deletes the old bytes, remove clears it, sign-in needed. Full backend suite: 22 passed.
-  - Preview check: signed in, uploaded a 128×128 PNG, saw it in Personal Info, Profile, Home and Library. "Remove photo" cleared it and showed the toast. A second upload replaced it.
-- Still missing: the photo has no separate crop screen and the app does not shrink very large photos on the phone before upload; the 2 MB server limit does the check.
-- Follow-up checklist (needs a real phone):
-  - [ ] Test gallery permissions and uploads on a real Android phone and a real iPhone.
-  - [ ] Check the Arabic RTL layout on the photo screens.
-  - [ ] Check the photo shows after signing in on another device.
-- Security note: `GET /api/avatars/{id}` sends only the photo bytes. The type comes from the bytes (JPEG, PNG, WebP) and never from the file name. It sends no MongoDB document and no other user data. It adds `X-Content-Type-Options: nosniff`, so the browser cannot treat the bytes as HTML or SVG. A guessed id gives a plain 404.
-
-### 5. Real notifications for students
-- Today: the 5 switches save on the server, but the server sends nothing. No push, no email.
-- Add: push notifications (Expo Notifications) for learning reminders and new lessons. Add a daily reminder time the student can set.
-- DONE (13 Dec, verified): the two switches on the Profile page (`notif_streak`, `notif_tutor`) now save on the server and match the Account Notifications page.
-- Still missing: the server sends no push notification and no email to any student. This needs `expo-notifications` and a real phone build.
+- `main` = `7eb2981`. It holds the timed quizzes + mistake review and the
+  profile picture work.
+- `feature/studenthub-complete-development` (this branch, from `main`): student
+  data on the server, real support form, Google account handling, spaced
+  flashcards, CORS, and no "Not ready yet" button left. **Not merged.**
+- `feature/real-notifications` = `6f2a0a1`. Push notifications and daily
+  reminders. **Not merged.** Blocked on an EAS project and a real phone.
+- PR #2 `chore/daily-reminders-workflow`, PR #3 `chore/eas-config`,
+  PR #4 `docs/deployment-and-todo`: open, not merged.
+- PR #1 (profile notification preferences): merged on 13 Dec.
 
 ---
 
-## P1 — Finish "Not ready yet" buttons
+## Done on `feature/studenthub-complete-development`
 
-### 6. Tutor page tools
-- Today: 4 of the tutor tools show "Not ready yet" (camera/photo question, saved lessons tool, and 2 more in `tutor.tsx`).
-- Add: photo question — the student takes a photo of a question, the app reads the text, the tutor answers. Needs a camera/image package + OCR or vision AI.
-- Link the tools that already exist (saved lessons → Library Saved tab).
+### Student data on the server
+Saved lessons, personal glossary terms and flashcard review state now live in
+MongoDB, so they follow the student to a new phone.
 
-### 7. Personal Details page
-- Today: "Upload book", "Create course", and the calculator switch show "Not ready yet".
-- Decide: build or remove. A book upload is real work (file picker + server upload + lesson from file). The calculator can be a simple on-screen tool that works offline. If we do not build them this week, take the buttons off the page.
+- Endpoints: `GET/PUT/DELETE /api/me/saved-lessons`,
+  `GET/POST/PATCH/DELETE /api/glossary/terms`,
+  `GET /api/flashcards/progress`, `POST /api/flashcards/review`.
+- Every query filters on the `user_id` from the JWT. A second student gets 404
+  or an empty list on another student's data.
+- Unique indexes stop duplicate rows: `saved_lessons (user_id, lesson_id)` and
+  `flashcard_reviews (user_id, card_id)`.
+- Screens: Library → Saved, the course bookmark, the glossary list (personal
+  terms) and the flashcards screen read and write the server. The device copy
+  is only a cache.
+- Account deletion removes saved lessons, glossary terms, flashcard reviews and
+  support requests with the account.
 
-### 8. Course page bookmark
-- Today: the bookmark button shows "Not ready yet".
-- Fix: make it save the course subject like Saved Lessons, and show the saved state.
+### Spaced repetition for flashcards
+- SM-2 style schedule on the server: Again = 1 minute, Good = 1 day then
+  ×ease, Easy = 4 days then ×ease×1.3. Ease stays between 1.3 and 3.0.
+- Stored per card: ease, interval, reps, lapses, review count, last rating, last
+  review date and next review date.
+- Due cards come first, and the screen shows the next review date after each
+  rating.
 
-### 9. Help Center
-- Today: "Contact support" shows "Not ready yet". Two troubleshooting rows (Sync, Voice) also show it.
-- Add: a real support form that saves the message on the server, or a real email link (`mailto:`). Students must have a way to ask for help.
+### Help Center
+- A real form (category + message) saves the message with
+  `POST /api/support/requests`.
+- A student reads only their own messages (`GET /api/support/requests`). An
+  admin reads the queue at `GET /api/admin/support/requests`.
+- Limit: 5 messages per student per hour. Message length 10–2000 characters.
+- The two troubleshooting rows open real guidance text.
 
-### 10. Google accounts in Security
-- Today: a Google student taps "Change password" or "Delete account" and gets a plain message.
-- Fix: show a clear text: "You sign in with Google. Manage your password in your Google account." — and link to Google account help.
+### Google accounts in Security
+- "Change password" now explains that Google manages the password and opens the
+  Google account security page.
+- A Google student can delete the account. The Bearer token and the confirmation
+  dialog prove the request; there is no password to type.
 
----
+### CORS
+- `CORSMiddleware` is added. `CORS_ORIGINS` holds a comma-separated list of
+  allowed web origins. Unset means any origin (the phone app sends no Origin
+  header). Set it before a public launch.
 
-## P1 — Make the core study loop stronger
+### No "Not ready yet" button left
+- Tutor tools: My Notes → `/notes`, Saved Lessons → `/library?tab=saved`,
+  mic → `/voice-tutor`.
+- Personal Details: the shelf buttons open the Library and the Saved tab.
+- The attach and photo buttons and the unused calculator switch were taken off
+  the screens. The app cannot read a photo of a question yet, and a calculator
+  shortcut is not built, so the buttons do not pretend.
 
-### 11. Flashcards with memory
-- Today: rating a card only moves to the next card. Nothing is saved.
-- Add: save the rating on the server. Show "due today" cards first. This makes flashcards a real daily habit.
-
-### 12. Study Planner reminders
-- Today: planner blocks save only on the device (see item 2). No reminder sounds.
-- Add: a reminder 5 minutes before each block (needs push notifications, item 5).
-
-### 13. Streak and points honesty
-- Today: "7-Day Streak" and "30-Day Mastery" badges never unlock. The streak counts days with any study.
-- Add: real streak rules on the server (one study day = one lesson, quiz, or flashcard set finished). Show the student how many days are left for the next badge.
-
-### 14. Search recent words — save on Enter too
-- Today: in the web preview, Enter does not save the word. A tap on a result does.
-- Fix/test on a real phone. If Enter fails there too, save the word on submit + when the box loses focus.
-
----
-
-## P2 — Good to have
-
-### 15. Community and Study Groups go real
-- Today: Community cards are lessons (no student posts). Study Groups: Join is a local switch, member count is 1.
-- Later: real posts, real members, group chat. Big work — do after P0/P1.
-
-### 16. Glossary PDF export
-- Today: the download is a text file with a "PDF ready" label (web only).
-- Fix: make a real PDF file, or change the label to "Text list" so it does not promise PDF.
-
-### 17. Copy preferences on phones
-- Today: "Copy preferences" works on web. On a phone it shows a message only (no clipboard package).
-- Add: `expo-clipboard`, then copy on phone too.
-
-### 18. More lessons and quizzes
-- Today: 7 lessons, 4 quizzes. Students will finish them fast.
-- Add content per subject: more lessons, more questions, Arabic lessons especially. Content is the reason students stay.
-
-### 19. App store basics (before release)
-- [ ] Real app icon and splash screen (today: default images).
-- [ ] App name, bundle id, and privacy policy page (needed for Google Play / App Store).
-- [ ] Test on a real Android phone and a real iPhone: sign-in, tutor, voice, dark mode, Arabic RTL.
-- [ ] Check the small icons on a phone. In the web preview they show as empty boxes — that is a preview problem, but confirm on the phone.
+### Tests run
+- New file `backend/tests/test_student_data_and_support.py`: 7 tests (saved
+  lessons, glossary ownership, flashcard scheduling, support privacy, Google
+  account deletion, password account deletion).
+- Full backend suite: **29 passed**.
+- `npx tsc --noEmit`: exit 0.
+- Checked in the web preview as a real student: the Help support form sent a
+  message (row in `support_requests` with the student's email), one Good rating
+  saved a flashcard row due tomorrow and the screen showed "Next review", the
+  course bookmark saved both Math lessons, and Library → Saved listed them.
+- Not run: any test on a real phone, and the glossary form was not clicked
+  through (its endpoints are covered by the backend tests).
 
 ---
 
-## Suggested order for tomorrow
+## Still open
 
-1. Item 5 fix (Profile switches → server) — small, 30 min.
-2. Item 3 (mistakes review + timed quiz) — students feel this fast.
-3. Item 2, part 1 (notes + saved lessons to server) — protects student data.
-4. Item 1 (real voice) — the wow feature.
-5. Item 4 (profile picture) — small and visible.
-6. Items 6–10 (clear every "Not ready yet").
+### P0
+1. **Real voice in the Voice Tutor.** The screen sends text to the tutor and
+   reads the reply as text. There is no speech-to-text or text-to-speech in the
+   session. `expo-audio` is installed and the pronunciation screen already uses
+   server speech-to-text, so the same service can be reused — but it needs
+   `EMERGENT_LLM_KEY` and a real device test.
+2. **Data still on the phone only:** notes, learned platform terms, custom
+   glossary categories, collections, study groups, planner blocks, study goals,
+   recent searches, appearance choices. Add server tables and endpoints next.
+3. **Push notifications.** Built on `feature/real-notifications`, not merged.
+   Needs an EAS project id and a real Android/iPhone test (see item 5 below).
+4. **Server deployment.** No production server. See `DEPLOYMENT.md`.
 
-Rule for the day: a button must never show "Not ready yet" to a student. Build it, link it to a real page, or take it off the screen.
+### Notifications (branch `feature/real-notifications`)
+- Devices: `POST/DELETE /api/users/me/push-token`, many devices per student,
+  timezone default `Asia/Amman`.
+- Daily run: `POST /api/admin/notifications/run-reminders` with `X-Cron-Secret`.
+  One reminder per student per local day. "Studied today" means a finished
+  lesson, a quiz attempt or a pronunciation attempt.
+- Blocked: EAS project + development build + a real phone. GitHub secrets
+  `API_BASE_URL` and `CRON_SECRET` are also needed.
+
+### P1
+5. **Lesson and quiz pushes.** Only broadcasts and streak reminders send a push.
+   No code creates a lesson or quiz notification yet.
+6. **Email.** The app sends no email. `notif_email` is stored but unused.
+7. **Streak and badge rules.** "7-Day Streak" and "30-Day Mastery" never unlock;
+   the streak counts any active day.
+8. **Glossary PDF export.** The download is a text file with a "PDF" label.
+9. **Copy preferences on phones.** Works on web only; needs `expo-clipboard`.
+10. **Photo question for the tutor.** Needs a camera package plus OCR or a
+    vision model key.
+11. **Admin screen for support requests.** The queue is readable through the
+    admin API only.
+
+### P2
+12. Community posts and real study groups. Today the cards are lessons and Join
+    is a local switch.
+13. More lessons and quizzes (today 7 lessons and 4 quizzes).
+14. App store basics: real icon and splash, privacy page, real-phone test of
+    sign-in, tutor, dark mode and Arabic RTL.
+
+---
+
+## Order of work
+
+1. Merge the pending PRs after review; resolve the `yarn.lock` and TODO
+   conflicts on `feature/real-notifications`.
+2. EAS project + development build + phone test of push.
+3. Notes and planner blocks to the server (the rest of item 2).
+4. Real voice (item 1).
+5. Streak rules and lesson/quiz pushes.
+
+Rule: a button must never show "Not ready yet". Build it, link it to a real
+page, or take it off the screen.

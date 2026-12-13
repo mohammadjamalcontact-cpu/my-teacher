@@ -175,6 +175,31 @@ export default function GlossaryAddScreen() {
       collection: collection || undefined,
       note: note.trim() || undefined,
     };
+    // Save on the server first, so the term survives a new phone. The device
+    // copy is a cache for the list screen.
+    try {
+      await api("/glossary/terms", {
+        method: "POST",
+        body: {
+          en: term.en,
+          ar: term.ar,
+          definition_en: term.defEn,
+          definition_ar: "",
+          example_en: term.exEn ?? "",
+          example_ar: term.exAr ?? "",
+          category: term.category,
+          collection: term.collection ?? "",
+          phonetic: term.phonetic ?? "",
+          part_of_speech: term.pos ?? "",
+          note: term.note ?? "",
+          learned: term.learned ?? false,
+        },
+      });
+    } catch {
+      setError(t("error_connection"));
+      setSaved(false);
+      return;
+    }
     let existing: Term[] = [];
     const raw = await storage.getItem<string>(termsKey, "");
     if (raw) {

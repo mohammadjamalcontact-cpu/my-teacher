@@ -10,7 +10,6 @@ import { useAuth } from "@/src/auth";
 import { Avatar } from "@/src/components/Avatar";
 import { row, txtAlign, useI18n } from "@/src/i18n";
 import { makeStyles, radius, spacing, useTheme } from "@/src/theme";
-import { useToast } from "@/src/toast";
 
 export default function AccountScreen() {
   const { t, isRTL } = useI18n();
@@ -18,14 +17,13 @@ export default function AccountScreen() {
   const styles = useStyles();
   const insets = useSafeAreaInsets();
   const router = useRouter();
-  const showToast = useToast();
   const { user } = useAuth();
 
   if (!user) return null;
 
   const created = user.created_at ? new Date(user.created_at).toLocaleDateString() : "-";
 
-  const sections: { icon: string; title: string; sub: string; to?: string; testID: string }[] = [
+  const sections: { icon: string; title: string; sub: string; to: string; testID: string }[] = [
     {
       icon: "person-outline",
       title: t("personal_info"),
@@ -151,7 +149,7 @@ export default function AccountScreen() {
             <Pressable
               key={item.testID}
               testID={item.testID}
-              onPress={() => (item.to ? router.push(item.to as any) : showToast(t("not_ready"), "info"))}
+              onPress={() => router.push(item.to as any)}
               style={({ pressed }) => [styles.rowCard, row(isRTL), pressed && { opacity: 0.85 }]}
               accessibilityRole="button"
             >

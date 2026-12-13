@@ -35,6 +35,8 @@ from emergentintegrations.llm.openai import OpenAISpeechToText
 
 from models import (
     BaseDocument,
+    FlashcardReviewDoc,
+    GlossaryTermDoc,
     LessonDoc,
     MistakeDoc,
     NotificationDoc,
@@ -43,7 +45,9 @@ from models import (
     QuizAnswerRecord,
     QuizAttemptDoc,
     QuizSessionDoc,
+    SavedLessonDoc,
     SessionDoc,
+    SupportRequestDoc,
     TutorChatDoc,
     TutorMessageDoc,
     UserAvatarDoc,
@@ -60,6 +64,11 @@ MONGO_URL = os.environ["MONGO_URL"]
 DB_NAME = os.environ["DB_NAME"]
 JWT_SECRET = os.environ["JWT_SECRET"]
 EMERGENT_LLM_KEY = os.environ["EMERGENT_LLM_KEY"]
+
+# A comma-separated list in CORS_ORIGINS. Unset = allow any web origin, which is
+# what the app needs on a phone (native apps send no Origin header) and in the
+# preview. Set it before a public launch to lock the web build down.
+CORS_ORIGINS = [o.strip() for o in os.environ.get("CORS_ORIGINS", "*").split(",") if o.strip()] or ["*"]
 
 TUTOR_MODEL = ("openai", "gpt-5.6-terra")
 FEEDBACK_MODEL = ("openai", "gpt-5.4-mini")
@@ -131,9 +140,31 @@ INDEXES: Dict[str, List[IndexModel]] = {
     "lesson_progress": [
         IndexModel([("user_id", ASCENDING), ("completed_at", DESCENDING)], name="user_completed"),
     ],
+    "saved_lessons": [
+        IndexModel([("user_id", ASCENDING), ("lesson_id", ASCENDING)], name="user_lesson", unique=True),
+    ],
+    "glossary_terms": [
+        IndexModel([("term_id", ASCENDING)], name="term_id", unique=True),
+        IndexModel([("user_id", ASCENDING), ("created_at", DESCENDING)], name="user_created"),
+    ],
+    "flashcard_reviews": [
+        IndexModel([("user_id", ASCENDING), ("card_id", ASCENDING)], name="user_card", unique=True),
+        IndexModel([("user_id", ASCENDING), ("next_review_at", ASCENDING)], name="user_due"),
+    ],
+    "support_requests": [
+        IndexModel([("request_id", ASCENDING)], name="request_id", unique=True),
+        IndexModel([("user_id", ASCENDING), ("created_at", DESCENDING)], name="user_created"),
+    ],
 }
 
 app = FastAPI()
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=CORS_ORIGINS,
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "PATCH", "PUT", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "X-Cron-Secret"],
+)
 
 
 @app.get("/health", include_in_schema=False)
@@ -184,6 +215,7 @@ def public_user(user: dict) -> dict:
         "interests": user.get("interests", []),
         "academic_goals": user.get("academic_goals", ""),
         "glossary_enabled": user.get("glossary_enabled", True),
+        "calculator_enabled": user.get("calculator_enabled", False),
         "ai_lang": user.get("ai_lang", ""),
         "ai_style": user.get("ai_style", ""),
         "ai_difficulty": user.get("ai_difficulty", ""),
@@ -408,10 +440,12 @@ class DeleteAccountInput(BaseModel):
 
 @app.delete("/api/users/me")
 async def delete_me(input: DeleteAccountInput, user: dict = Depends(get_current_user)):
-    if user.get("provider") == "google":
-        raise HTTPException(status_code=400, detail="This account uses Google sign-in")
-    if not user.get("password_hash") or not verify_password(input.password, user["password_hash"]):
-        raise HTTPException(status_code=401, detail="Incorrect password")
+    # A Google account has no password to type. The Bearer token already proves
+    # who the caller is, and the app asks for a second confirmation before it
+    # calls this route. An email/password account must still type its password.
+    if user.get("provider") != "google":
+        if not user.get("password_hash") or not verify_password(input.password, user["password_hash"]):
+            raise HTTPException(status_code=401, detail="Incorrect password")
     uid = user["user_id"]
     chat_ids = [c["chat_id"] for c in await db.tutor_chats.find({"user_id": uid}, {"chat_id": 1}).to_list(500)]
     await db.tutor_messages.delete_many({"chat_id": {"$in": chat_ids}})
@@ -423,6 +457,10 @@ async def delete_me(input: DeleteAccountInput, user: dict = Depends(get_current_
     await db.lesson_progress.delete_many({"user_id": uid})
     await db.notifications.delete_many({"user_id": uid})
     await db.user_avatars.delete_many({"user_id": uid})
+    await db.saved_lessons.delete_many({"user_id": uid})
+    await db.glossary_terms.delete_many({"user_id": uid})
+    await db.flashcard_reviews.delete_many({"user_id": uid})
+    await db.support_requests.delete_many({"user_id": uid})
     await db.user_sessions.delete_many({"user_id": uid})
     await db.users.delete_one({"user_id": uid})
     return {"ok": True}
@@ -452,6 +490,7 @@ class ProfileUpdate(BaseModel):
     interests: Optional[List[str]] = None
     academic_goals: Optional[str] = None
     glossary_enabled: Optional[bool] = None
+    calculator_enabled: Optional[bool] = None
     ai_lang: Optional[str] = None
     ai_style: Optional[str] = None
     ai_difficulty: Optional[str] = None
@@ -486,6 +525,8 @@ async def update_me(input: ProfileUpdate, user: dict = Depends(get_current_user)
         updates["interests"] = cleaned[:12]
     if input.glossary_enabled is not None:
         updates["glossary_enabled"] = bool(input.glossary_enabled)
+    if input.calculator_enabled is not None:
+        updates["calculator_enabled"] = bool(input.calculator_enabled)
     if input.ai_lang in ("ar", "en", "both"):
         updates["ai_lang"] = input.ai_lang
     if input.ai_style in ("short", "detailed", "examples"):
@@ -1441,6 +1482,372 @@ async def mark_read(input: ReadInput, user: dict = Depends(get_current_user)):
         query["notif_id"] = {"$in": input.notif_ids}
     await db.notifications.update_many(query, {"$addToSet": {"read_by": user["user_id"]}})
     return {"ok": True}
+
+
+# ------------------------------------------------------------- saved lessons
+# Saved lessons live in MongoDB, so a new phone or a reinstall keeps them.
+
+
+@app.get("/api/me/saved-lessons")
+async def list_saved_lessons(user: dict = Depends(get_current_user)):
+    docs = (
+        await db.saved_lessons.find({"user_id": user["user_id"]}, {"_id": 0})
+        .sort("created_at", -1)
+        .to_list(500)
+    )
+    return {"lesson_ids": [d["lesson_id"] for d in docs], "count": len(docs)}
+
+
+@app.put("/api/me/saved-lessons/{lesson_id}")
+async def save_lesson(lesson_id: str, user: dict = Depends(get_current_user)):
+    lesson = await db.lessons.find_one({"lesson_id": lesson_id, "deleted_at": None}, {"_id": 0})
+    if not lesson:
+        raise HTTPException(status_code=404, detail="Lesson not found")
+    try:
+        await db.saved_lessons.insert_one(
+            SavedLessonDoc(user_id=user["user_id"], lesson_id=lesson_id).to_mongo()
+        )
+    except DuplicateKeyError:
+        # Saving twice is not an error. The unique index keeps one row.
+        pass
+    return {"saved": True, "lesson_id": lesson_id}
+
+
+@app.delete("/api/me/saved-lessons/{lesson_id}")
+async def unsave_lesson(lesson_id: str, user: dict = Depends(get_current_user)):
+    await db.saved_lessons.delete_one({"user_id": user["user_id"], "lesson_id": lesson_id})
+    return {"saved": False, "lesson_id": lesson_id}
+
+
+# ------------------------------------------------------------ glossary terms
+
+
+def glossary_term_response(doc: dict) -> dict:
+    return {
+        "term_id": doc["term_id"],
+        "en": doc.get("en", ""),
+        "ar": doc.get("ar", ""),
+        "definition_en": doc.get("definition_en", ""),
+        "definition_ar": doc.get("definition_ar", ""),
+        "example_en": doc.get("example_en", ""),
+        "example_ar": doc.get("example_ar", ""),
+        "category": doc.get("category", "General"),
+        "collection": doc.get("collection", ""),
+        "phonetic": doc.get("phonetic", ""),
+        "part_of_speech": doc.get("part_of_speech", ""),
+        "note": doc.get("note", ""),
+        "learned": bool(doc.get("learned", False)),
+        "created_at": serialize(doc.get("created_at")),
+        "updated_at": serialize(doc.get("updated_at")),
+    }
+
+
+class GlossaryTermInput(BaseModel):
+    en: str = Field(min_length=1, max_length=120)
+    ar: str = Field(min_length=1, max_length=120)
+    definition_en: str = Field(default="", max_length=600)
+    definition_ar: str = Field(default="", max_length=600)
+    example_en: str = Field(default="", max_length=600)
+    example_ar: str = Field(default="", max_length=600)
+    category: str = Field(default="General", max_length=60)
+    collection: str = Field(default="", max_length=60)
+    phonetic: str = Field(default="", max_length=80)
+    part_of_speech: str = Field(default="", max_length=40)
+    note: str = Field(default="", max_length=600)
+    learned: bool = False
+
+
+class GlossaryTermPatch(BaseModel):
+    learned: Optional[bool] = None
+    note: Optional[str] = Field(default=None, max_length=600)
+    category: Optional[str] = Field(default=None, max_length=60)
+    collection: Optional[str] = Field(default=None, max_length=60)
+
+
+@app.get("/api/glossary/terms")
+async def list_glossary_terms(user: dict = Depends(get_current_user)):
+    docs = (
+        await db.glossary_terms.find({"user_id": user["user_id"]}, {"_id": 0})
+        .sort("created_at", -1)
+        .to_list(500)
+    )
+    return {"terms": [glossary_term_response(d) for d in docs], "count": len(docs)}
+
+
+@app.post("/api/glossary/terms")
+async def create_glossary_term(input: GlossaryTermInput, user: dict = Depends(get_current_user)):
+    now = utcnow()
+    doc = GlossaryTermDoc(
+        term_id=f"trm_{uuid.uuid4().hex[:12]}",
+        user_id=user["user_id"],
+        en=input.en.strip(),
+        ar=input.ar.strip(),
+        definition_en=input.definition_en.strip(),
+        definition_ar=input.definition_ar.strip(),
+        example_en=input.example_en.strip(),
+        example_ar=input.example_ar.strip(),
+        category=input.category.strip() or "General",
+        collection=input.collection.strip(),
+        phonetic=input.phonetic.strip(),
+        part_of_speech=input.part_of_speech.strip(),
+        note=input.note.strip(),
+        learned=bool(input.learned),
+        created_at=now,
+        updated_at=now,
+    )
+    await db.glossary_terms.insert_one(doc.to_mongo())
+    return glossary_term_response(doc.to_mongo())
+
+
+@app.patch("/api/glossary/terms/{term_id}")
+async def update_glossary_term(
+    term_id: str, input: GlossaryTermPatch, user: dict = Depends(get_current_user)
+):
+    updates: Dict[str, Any] = {"updated_at": utcnow()}
+    if input.learned is not None:
+        updates["learned"] = bool(input.learned)
+    if input.note is not None:
+        updates["note"] = input.note.strip()
+    if input.category is not None:
+        updates["category"] = input.category.strip() or "General"
+    if input.collection is not None:
+        updates["collection"] = input.collection.strip()
+    result = await db.glossary_terms.update_one(
+        {"term_id": term_id, "user_id": user["user_id"]}, {"$set": updates}
+    )
+    if result.matched_count == 0:
+        raise HTTPException(status_code=404, detail="Term not found")
+    fresh = await db.glossary_terms.find_one(
+        {"term_id": term_id, "user_id": user["user_id"]}, {"_id": 0}
+    )
+    return glossary_term_response(fresh)
+
+
+@app.delete("/api/glossary/terms/{term_id}")
+async def delete_glossary_term(term_id: str, user: dict = Depends(get_current_user)):
+    result = await db.glossary_terms.delete_one({"term_id": term_id, "user_id": user["user_id"]})
+    if result.deleted_count == 0:
+        raise HTTPException(status_code=404, detail="Term not found")
+    return {"ok": True, "term_id": term_id}
+
+
+# ------------------------------------------------------- flashcards (spaced)
+# SM-2 style scheduling. Again = 1 minute, Good = grow the gap, Easy = grow it
+# faster. Every rating is saved, so the next session starts where this one stopped.
+
+FLASHCARD_RATINGS = ("again", "good", "easy")
+FLASHCARD_AGAIN_MINUTES = 1
+FLASHCARD_FIRST_GOOD_DAYS = 1.0
+FLASHCARD_FIRST_EASY_DAYS = 4.0
+
+
+def next_flashcard_state(state: dict, rating: str) -> Dict[str, Any]:
+    ease = float(state.get("ease", 2.5))
+    interval = float(state.get("interval_days", 0.0))
+    reps = int(state.get("reps", 0))
+    lapses = int(state.get("lapses", 0))
+    if rating == "again":
+        lapses += 1
+        reps = 0
+        ease = max(1.3, round(ease - 0.2, 2))
+        interval = FLASHCARD_AGAIN_MINUTES / 1440
+    elif rating == "good":
+        reps += 1
+        interval = FLASHCARD_FIRST_GOOD_DAYS if interval < 1 else round(interval * ease, 2)
+    else:  # easy
+        reps += 1
+        ease = min(3.0, round(ease + 0.15, 2))
+        interval = FLASHCARD_FIRST_EASY_DAYS if interval < 1 else round(interval * ease * 1.3, 2)
+    interval = min(interval, 3650.0)
+    minutes = max(1, int(round(interval * 1440)))
+    return {
+        "ease": ease,
+        "interval_days": interval,
+        "reps": reps,
+        "lapses": lapses,
+        "next_review_at": utcnow() + timedelta(minutes=minutes),
+    }
+
+
+def flashcard_response(doc: dict) -> dict:
+    next_at = doc.get("next_review_at")
+    if isinstance(next_at, datetime) and next_at.tzinfo is None:
+        next_at = next_at.replace(tzinfo=timezone.utc)
+    due = bool(next_at and next_at <= utcnow())
+    return {
+        "card_id": doc["card_id"],
+        "ease": round(float(doc.get("ease", 2.5)), 2),
+        "interval_days": round(float(doc.get("interval_days", 0.0)), 2),
+        "reps": int(doc.get("reps", 0)),
+        "lapses": int(doc.get("lapses", 0)),
+        "review_count": int(doc.get("review_count", 0)),
+        "last_rating": doc.get("last_rating", ""),
+        "next_review_at": serialize(next_at),
+        "due": due,
+    }
+
+
+@app.get("/api/flashcards/progress")
+async def flashcard_progress(user: dict = Depends(get_current_user)):
+    docs = (
+        await db.flashcard_reviews.find({"user_id": user["user_id"]}, {"_id": 0})
+        .sort("next_review_at", 1)
+        .to_list(1000)
+    )
+    cards = [flashcard_response(d) for d in docs]
+    return {
+        "cards": cards,
+        "count": len(cards),
+        "due_count": sum(1 for c in cards if c["due"]),
+    }
+
+
+class FlashcardReviewInput(BaseModel):
+    card_id: str = Field(min_length=1, max_length=80)
+    rating: str  # again | good | easy
+
+
+@app.post("/api/flashcards/review")
+async def review_flashcard(input: FlashcardReviewInput, user: dict = Depends(get_current_user)):
+    if input.rating not in FLASHCARD_RATINGS:
+        raise HTTPException(status_code=400, detail="Rating must be again, good or easy")
+    if not input.card_id.startswith("lesson_"):
+        raise HTTPException(status_code=404, detail="Card not found")
+    lesson_id = input.card_id[len("lesson_"):]
+    lesson = await db.lessons.find_one({"lesson_id": lesson_id, "deleted_at": None}, {"_id": 0})
+    if not lesson:
+        raise HTTPException(status_code=404, detail="Card not found")
+
+    existing = await db.flashcard_reviews.find_one(
+        {"user_id": user["user_id"], "card_id": input.card_id}, {"_id": 0}
+    )
+    state = next_flashcard_state(existing or {}, input.rating)
+    now = utcnow()
+    if existing:
+        await db.flashcard_reviews.update_one(
+            {"user_id": user["user_id"], "card_id": input.card_id},
+            {
+                "$set": {
+                    **state,
+                    "last_rating": input.rating,
+                    "last_reviewed_at": now,
+                    "updated_at": now,
+                },
+                "$inc": {"review_count": 1},
+            },
+        )
+    else:
+        try:
+            await db.flashcard_reviews.insert_one(
+                FlashcardReviewDoc(
+                    user_id=user["user_id"],
+                    card_id=input.card_id,
+                    review_count=1,
+                    last_rating=input.rating,
+                    last_reviewed_at=now,
+                    next_review_at=state["next_review_at"],
+                    ease=state["ease"],
+                    interval_days=state["interval_days"],
+                    reps=state["reps"],
+                    lapses=state["lapses"],
+                    updated_at=now,
+                ).to_mongo()
+            )
+        except DuplicateKeyError:
+            # Two fast taps made one card twice. Keep one row and apply the rating.
+            await db.flashcard_reviews.update_one(
+                {"user_id": user["user_id"], "card_id": input.card_id},
+                {
+                    "$set": {
+                        **state,
+                        "last_rating": input.rating,
+                        "last_reviewed_at": now,
+                        "updated_at": now,
+                    },
+                    "$inc": {"review_count": 1},
+                },
+            )
+    fresh = await db.flashcard_reviews.find_one(
+        {"user_id": user["user_id"], "card_id": input.card_id}, {"_id": 0}
+    )
+    return flashcard_response(fresh)
+
+
+# ------------------------------------------------------------ support requests
+# A real message goes into MongoDB and can be read back by the student. There is
+# no fake success message. An admin reads the queue in the database or admin API.
+
+SUPPORT_CATEGORIES = ("general", "account", "learning", "technical", "feedback", "report")
+
+
+class SupportRequestInput(BaseModel):
+    category: str = "general"
+    message: str = Field(min_length=10, max_length=2000)
+
+
+@app.post("/api/support/requests")
+async def create_support_request(input: SupportRequestInput, user: dict = Depends(get_current_user)):
+    if input.category not in SUPPORT_CATEGORIES:
+        raise HTTPException(status_code=400, detail="Unknown support category")
+    recent = await db.support_requests.count_documents(
+        {"user_id": user["user_id"], "created_at": {"$gte": utcnow() - timedelta(hours=1)}}
+    )
+    if recent >= 5:
+        raise HTTPException(status_code=429, detail="You sent several messages. Please wait one hour")
+    request = SupportRequestDoc(
+        request_id=f"sup_{uuid.uuid4().hex[:12]}",
+        user_id=user["user_id"],
+        email=user["email"],
+        category=input.category,
+        message=input.message.strip(),
+    )
+    await db.support_requests.insert_one(request.to_mongo())
+    return {
+        "request_id": request.request_id,
+        "category": request.category,
+        "status": "open",
+        "created_at": serialize(request.created_at),
+    }
+
+
+@app.get("/api/support/requests")
+async def list_support_requests(user: dict = Depends(get_current_user)):
+    docs = (
+        await db.support_requests.find({"user_id": user["user_id"]}, {"_id": 0})
+        .sort("created_at", -1)
+        .to_list(50)
+    )
+    return {
+        "requests": [
+            {
+                "request_id": d["request_id"],
+                "category": d.get("category", "general"),
+                "message": d.get("message", ""),
+                "status": d.get("status", "open"),
+                "created_at": serialize(d.get("created_at")),
+            }
+            for d in docs
+        ]
+    }
+
+
+@app.get("/api/admin/support/requests")
+async def admin_support_requests(admin: dict = Depends(require_admin)):
+    docs = await db.support_requests.find({}, {"_id": 0}).sort("created_at", -1).to_list(200)
+    return {
+        "requests": [
+            {
+                "request_id": d["request_id"],
+                "user_id": d["user_id"],
+                "email": d.get("email", ""),
+                "category": d.get("category", "general"),
+                "message": d.get("message", ""),
+                "status": d.get("status", "open"),
+                "created_at": serialize(d.get("created_at")),
+            }
+            for d in docs
+        ]
+    }
 
 
 # ---------------------------------------------------------------- admin area

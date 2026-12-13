@@ -17,9 +17,6 @@ type Chat = { chat_id: string; title: string; updated_at: string };
 type Message = { message_id: string; role: "user" | "assistant"; text: string };
 type VoiceState = "idle" | "listening" | "thinking" | "speaking";
 
-const VOICES = ["Layla", "Tariq", "Noor"];
-const SPEEDS = ["speed_slow", "speed_normal", "speed_fast"];
-
 export default function VoiceTutorScreen() {
   const { t, lang, isRTL } = useI18n();
   const { colors } = useTheme();
@@ -34,9 +31,6 @@ export default function VoiceTutorScreen() {
   const [seconds, setSeconds] = useState(0);
   const [muted, setMuted] = useState(false);
   const [speechLang, setSpeechLang] = useState<"auto" | "ar" | "en">("auto");
-  const [speed, setSpeed] = useState("speed_normal");
-  const [voice, setVoice] = useState(VOICES[0]);
-  const [saveTranscript, setSaveTranscript] = useState(true);
   const [askOpen, setAskOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [draft, setDraft] = useState("");
@@ -308,16 +302,6 @@ export default function VoiceTutorScreen() {
             </Pressable>
 
             <Pressable
-              testID="voice-camera"
-              onPress={() => showToast(t("not_ready"), "info")}
-              style={styles.roundButton}
-              accessibilityRole="button"
-              accessibilityLabel={t("live_camera")}
-            >
-              <Ionicons name="videocam-outline" size={20} color={colors.onSurface} />
-            </Pressable>
-
-            <Pressable
               testID="voice-mic"
               onPress={onMic}
               style={({ pressed }) => [styles.micButton, pressed && { opacity: 0.9 }]}
@@ -413,39 +397,6 @@ export default function VoiceTutorScreen() {
               {optionChip("en", t("english"), speechLang === "en", () => setSpeechLang("en"), "voice-lang-en")}
             </View>
 
-            <Text style={styles.fieldLabel}>{t("ai_voice")}</Text>
-            <View style={[styles.optionsRow, row(isRTL)]}>
-              {VOICES.map((v) =>
-                optionChip(v, v, voice === v, () => {
-                  setVoice(v);
-                  showToast(t("not_ready"), "info");
-                }, `voice-name-${v}`),
-              )}
-            </View>
-
-            <Text style={styles.fieldLabel}>{t("speaking_speed")}</Text>
-            <View style={[styles.optionsRow, row(isRTL)]}>
-              {SPEEDS.map((s) =>
-                optionChip(s, t(s), speed === s, () => {
-                  setSpeed(s);
-                  showToast(t("not_ready"), "info");
-                }, `voice-speed-${s}`),
-              )}
-            </View>
-
-            <Pressable
-              onPress={() => setSaveTranscript((v) => !v)}
-              style={[styles.saveRow, row(isRTL)]}
-              accessibilityRole="switch"
-              accessibilityState={{ checked: saveTranscript }}
-            >
-              <Text style={styles.saveText}>{t("save_transcript")}</Text>
-              <Ionicons
-                name={saveTranscript ? "checkbox" : "square-outline"}
-                size={20}
-                color={saveTranscript ? colors.brandPrimary : colors.muted}
-              />
-            </Pressable>
           </View>
         </View>
       </Modal>
