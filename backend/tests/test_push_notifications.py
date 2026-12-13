@@ -391,6 +391,74 @@ def test_messages_go_out_in_batches_of_at_most_one_hundred():
     assert all(len(batch) <= 100 for batch in fake.requests)
 
 
+# ------------------------------------------------------- cleanup and payload
+
+
+def test_deleting_the_account_removes_its_devices_and_reminder_log():
+    student = new_student()
+    token = token_for("goodbye")
+    assert register_token(student, token).status_code == 200
+    assert run_reminders().status_code == 200
+    assert db().reminder_log.count_documents({"user_id": student["user_id"]}) == 1
+
+    res = httpx.request(
+        "DELETE",
+        f"{BASE}/api/users/me",
+        headers=student["headers"],
+        json={"password": "secret123"},
+        timeout=TIMEOUT,
+    )
+    assert res.status_code == 200, res.text
+    assert stored_tokens(student["user_id"]) == []
+    assert db().reminder_log.count_documents({"user_id": student["user_id"]}) == 0
+
+
+def test_the_push_carries_its_screen_and_channel():
+    student = new_student()
+    token = token_for("payload")
+    register_token(student, token)
+    set_preferences(student, notif_announcements=True)
+
+    res = httpx.post(
+        f"{BASE}/api/admin/notifications",
+        headers=admin_headers(),
+        json={
+            "title_en": "Payload check",
+            "title_ar": "فحص الحمولة",
+            "body_en": "Open the notice list.",
+            "body_ar": "افتح قائمة التنبيهات.",
+        },
+        timeout=TIMEOUT,
+    )
+    assert res.status_code == 200, res.text
+    mine = [message for message in fake.messages() if message.get("to") == token]
+    assert len(mine) == 1, mine
+    payload = mine[0]
+    assert payload["data"]["route"] == "/notifications"
+    assert payload["data"]["type"] == "announcement"
+    assert payload["data"]["notif_id"]
+    assert payload["channelId"] == "default"
+    assert payload["title"] == "Payload check"
+    # Leave no test broadcast in the shared database.
+    db().notifications.delete_many({"notif_id": payload["data"]["notif_id"]})
+
+
+def test_the_reminder_day_follows_each_students_clock():
+    # UTC+14 and UTC-11 are never on the same calendar day.
+    east = new_student()
+    register_token(east, token_for("east"), timezone="Pacific/Kiritimati")
+    west = new_student()
+    register_token(west, token_for("west"), timezone="Pacific/Midway")
+
+    assert run_reminders().status_code == 200
+    days = {}
+    for student in (east, west):
+        row = db().reminder_log.find_one({"user_id": student["user_id"]}, {"_id": 0, "day": 1})
+        assert row, "every student with a device gets one reminder row"
+        days[student["user_id"]] = row["day"]
+    assert days[east["user_id"]] != days[west["user_id"]]
+
+
 # --------------------------------------------------------------------- helpers
 
 

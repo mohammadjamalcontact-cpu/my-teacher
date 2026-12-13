@@ -10,6 +10,10 @@ import { storage } from "@/src/utils/storage";
 const PUSH_TOKEN_KEY = "push_token";
 const DEFAULT_TIMEZONE = "Asia/Amman";
 
+// One token refresh listener for the whole app run. A second sign-in must not
+// add another listener, or the server hears about the same token many times.
+let tokenListener: { remove: () => void } | null = null;
+
 // Load expo-notifications only on a phone: the browser has no push API here.
 async function notifications() {
   return import("expo-notifications");
@@ -55,7 +59,8 @@ export async function registerPush(): Promise<void> {
     await saveToken(token);
 
     // Expo can change the token on the same phone. Keep the server in step.
-    N.addPushTokenListener(async (next) => {
+    tokenListener?.remove();
+    tokenListener = N.addPushTokenListener(async (next) => {
       try {
         await saveToken(next.data);
       } catch {
@@ -78,6 +83,9 @@ async function saveToken(token: string): Promise<void> {
 /** Sign-out removes this phone only. Other phones keep their push. */
 export async function unregisterPush(): Promise<void> {
   if (Platform.OS === "web") return;
+  // Stop listening first, so a late refresh cannot save the token again.
+  tokenListener?.remove();
+  tokenListener = null;
   const token = (await storage.getItem(PUSH_TOKEN_KEY, "")) ?? "";
   if (!token) return;
   try {
@@ -119,7 +127,10 @@ export function usePushTaps(open: (route: string) => void): void {
       // A tap that opened the app from cold state.
       N.getLastNotificationResponseAsync()
         .then((response) => {
-          if (response && active) handle(response.notification.request.content.data);
+          if (!response) return;
+          // Clear the tap, so the next app start does not open the screen again.
+          void N.clearLastNotificationResponseAsync?.();
+          if (active) handle(response.notification.request.content.data);
         })
         .catch(() => {});
       const sub = N.addNotificationResponseReceivedListener((response) => {

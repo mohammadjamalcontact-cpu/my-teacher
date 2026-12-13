@@ -54,7 +54,8 @@
       [
         "expo-notifications",
         {
-          "color": "#A23F00"
+          "color": "#A23F00",
+          "defaultChannel": "default"
         }
       ],
       "@react-native-vector-icons/ionicons"

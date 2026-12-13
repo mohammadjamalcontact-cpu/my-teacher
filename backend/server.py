@@ -1924,7 +1924,9 @@ async def admin_broadcast(input: BroadcastInput, admin: dict = Depends(require_a
     notif = NotificationDoc(
         notif_id=f"ntf_{uuid.uuid4().hex[:12]}",
         user_id=None,
-        type="system",
+        # A broadcast is an announcement, not a personal system note. The push
+        # then uses the announcement switch and the notice-list route.
+        type="announcement",
         title_en=input.title_en,
         title_ar=input.title_ar,
         body_en=input.body_en,
