@@ -52,6 +52,23 @@ type Lesson = {
   completed?: boolean;
 };
 
+type ServerTerm = {
+  term_id: string;
+  en: string;
+  ar: string;
+  definition_en: string;
+  definition_ar: string;
+  example_en: string;
+  example_ar: string;
+  category: string;
+  collection: string;
+  phonetic: string;
+  part_of_speech: string;
+  note: string;
+  learned: boolean;
+  created_at?: string;
+};
+
 type Scope = "personal" | "platform";
 type PdfScope = "all" | "category";
 
@@ -90,6 +107,40 @@ export default function GlossaryScreen() {
     queryKey: ["lessons", "all"],
     queryFn: () => api("/lessons?q=&level=&type=&subject="),
   });
+
+  // My terms live on the server, so they follow the student to a new phone.
+  const serverTerms = useQuery<{ terms: ServerTerm[] }>({
+    queryKey: ["glossary", "terms"],
+    queryFn: () => api("/glossary/terms"),
+  });
+
+  useEffect(() => {
+    if (!serverTerms.data) return;
+    const mapped: Term[] = serverTerms.data.terms.map((term) => ({
+      id: term.term_id,
+      en: term.en,
+      ar: term.ar,
+      defEn: term.definition_en,
+      defAr: term.definition_ar,
+      exEn: term.example_en,
+      exAr: term.example_ar,
+      category: term.category,
+      source: "mine" as const,
+      learned: term.learned,
+      lessonId: undefined,
+      createdAt: term.created_at,
+      phonetic: term.phonetic,
+      pos: term.part_of_speech,
+      collection: term.collection,
+      note: term.note,
+    }));
+    // Keep a term that is only in the old device cache until it is uploaded.
+    setMyTerms((prev) => {
+      const names = new Set(mapped.map((t) => t.en.toLowerCase()));
+      return [...mapped, ...prev.filter((t) => !names.has(t.en.toLowerCase()))];
+    });
+    setLoaded(true);
+  }, [serverTerms.data]);
 
   const subjects = useMemo(() => {
     const set = new Set<string>();
@@ -183,6 +234,13 @@ export default function GlossaryScreen() {
     .join(" · ");
 
   const toggleLearned = (id: string, currently: boolean) => {
+    if (id.startsWith("trm_")) {
+      // A server term keeps its state on the server too.
+      api(`/glossary/terms/${id}`, {
+        method: "PATCH",
+        body: { learned: !currently },
+      }).catch(() => {});
+    }
     setLearnedIds((prev) =>
       currently ? prev.filter((x) => x !== id) : [...prev, id],
     );

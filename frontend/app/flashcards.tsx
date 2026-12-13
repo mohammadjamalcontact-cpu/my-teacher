@@ -1,9 +1,10 @@
 // Flashcards: a deck built from the bilingual lesson titles. Front side is the
 // English title, back side is the Arabic title plus the lesson description.
-// Rating a card moves to the next one; no schedule is stored.
+// Every rating is saved on the server (POST /api/flashcards/review), and the
+// server returns the next review date. Due cards come first.
 import { Ionicons } from "@react-native-vector-icons/ionicons";
 import { useLocalSearchParams, useRouter } from "expo-router";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import { Pressable, ScrollView, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -11,6 +12,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { api } from "@/src/api";
 import { row, txtAlign, useI18n } from "@/src/i18n";
 import { makeStyles, radius, spacing, useTheme } from "@/src/theme";
+import { useToast } from "@/src/toast";
 
 type Lesson = {
   lesson_id: string;
@@ -22,12 +24,25 @@ type Lesson = {
   description_ar: string;
 };
 
+type CardProgress = {
+  card_id: string;
+  interval_days: number;
+  reps: number;
+  review_count: number;
+  due: boolean;
+  next_review_at: string | null;
+};
+
+type Rating = "again" | "good" | "easy";
+
 export default function FlashcardsScreen() {
   const { t, lang, isRTL } = useI18n();
   const { colors } = useTheme();
   const styles = useStyles();
   const insets = useSafeAreaInsets();
   const router = useRouter();
+  const showToast = useToast();
+  const queryClient = useQueryClient();
   const params = useLocalSearchParams<{ subject?: string }>();
 
   const [flipped, setFlipped] = useState(false);
@@ -38,6 +53,34 @@ export default function FlashcardsScreen() {
     queryKey: ["lessons", "all"],
     queryFn: () => api("/lessons?q=&level=&type=&subject="),
   });
+
+  const progress = useQuery<{ cards: CardProgress[]; due_count: number }>({
+    queryKey: ["flashcards", "progress"],
+    queryFn: () => api("/flashcards/progress"),
+  });
+
+  const review = useMutation({
+    mutationFn: (vars: { card_id: string; rating: Rating }) =>
+      api<CardProgress & { next_review_at: string }>("/flashcards/review", {
+        method: "POST",
+        body: vars,
+      }),
+    onSuccess: (data) => {
+      queryClient.invalidateQueries({ queryKey: ["flashcards", "progress"] });
+      const when = data.next_review_at ? new Date(data.next_review_at) : null;
+      const label = when
+        ? `${t("fc_next_review")}: ${when.toLocaleDateString()} ${when.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}`
+        : t("fc_saved");
+      showToast(label, "info");
+    },
+    onError: () => showToast(t("error_generic"), "error"),
+  });
+
+  const progressById = useMemo(() => {
+    const map = new Map<string, CardProgress>();
+    for (const card of progress.data?.cards ?? []) map.set(card.card_id, card);
+    return map;
+  }, [progress.data]);
 
   // One deck per subject, built from the lessons of that subject.
   const decks = useMemo(() => {
@@ -51,7 +94,24 @@ export default function FlashcardsScreen() {
 
   const activeSubject = subject || decks[0]?.subject || "";
   const deck = decks.find((d) => d.subject === activeSubject)?.cards ?? [];
-  const card = deck[index] ?? null;
+  // Due cards and cards never reviewed come first. Future cards wait at the end.
+  const orderedDeck = useMemo(() => {
+    const due: Lesson[] = [];
+    const later: Lesson[] = [];
+    for (const lesson of deck) {
+      const state = progressById.get(`lesson_${lesson.lesson_id}`);
+      if (!state || state.due) due.push(lesson);
+      else later.push(lesson);
+    }
+    return [...due, ...later];
+  }, [deck, progressById]);
+  const card = orderedDeck[index] ?? null;
+  const cardState = card ? progressById.get(`lesson_${card.lesson_id}`) : undefined;
+  // A card is due when it was never reviewed, or when its next review has passed.
+  const dueCount = deck.filter((lesson) => {
+    const state = progressById.get(`lesson_${lesson.lesson_id}`);
+    return !state || state.due;
+  }).length;
   const percent = deck.length ? Math.round(((index + 1) / deck.length) * 100) : 0;
 
   useEffect(() => {
@@ -59,7 +119,8 @@ export default function FlashcardsScreen() {
     setFlipped(false);
   }, [activeSubject]);
 
-  const next = () => {
+  const rate = (rating: Rating) => {
+    if (card) review.mutate({ card_id: `lesson_${card.lesson_id}`, rating });
     setFlipped(false);
     setIndex((i) => (deck.length ? (i + 1) % deck.length : 0));
   };
@@ -109,7 +170,9 @@ export default function FlashcardsScreen() {
             <Text style={styles.deckLabel}>
               {activeSubject} · {deck.length} {deck.length === 1 ? t("card_word") : t("cards_word")}
             </Text>
-            <Text style={styles.deckPercent}>{percent}%</Text>
+            <Text style={styles.deckPercent}>
+              {dueCount} {t("fc_due_today")} · {percent}%
+            </Text>
           </View>
           <View style={styles.progressTrack}>
             <View style={[styles.progressFill, { width: `${percent}%` }]} />
@@ -166,7 +229,8 @@ export default function FlashcardsScreen() {
         <View style={[styles.ratingsRow, row(isRTL)]}>
           <Pressable
             testID="flashcards-again"
-            onPress={next}
+            onPress={() => rate("again")}
+            disabled={!card || review.isPending}
             style={({ pressed }) => [styles.ratingLight, pressed && { opacity: 0.9 }]}
             accessibilityRole="button"
           >
@@ -176,7 +240,8 @@ export default function FlashcardsScreen() {
 
           <Pressable
             testID="flashcards-good"
-            onPress={next}
+            onPress={() => rate("good")}
+            disabled={!card || review.isPending}
             style={({ pressed }) => [styles.ratingInk, pressed && { opacity: 0.9 }]}
             accessibilityRole="button"
           >
@@ -186,7 +251,8 @@ export default function FlashcardsScreen() {
 
           <Pressable
             testID="flashcards-easy"
-            onPress={next}
+            onPress={() => rate("easy")}
+            disabled={!card || review.isPending}
             style={({ pressed }) => [styles.ratingBrand, pressed && { opacity: 0.9 }]}
             accessibilityRole="button"
           >
@@ -194,6 +260,21 @@ export default function FlashcardsScreen() {
             <Text style={styles.ratingBrandSub}>{t("interval_4d")}</Text>
           </Pressable>
         </View>
+
+        {cardState ? (
+          <View style={[styles.scheduleRow, row(isRTL)]}>
+            <Ionicons name="time-outline" size={14} color={colors.brandPrimary} />
+            <Text style={[styles.scheduleText, txtAlign(isRTL)]}>
+              {t("fc_next_review")}:{" "}
+              {cardState.next_review_at
+                ? `${new Date(cardState.next_review_at).toLocaleDateString()} · `
+                : ""}
+              {cardState.interval_days < 1
+                ? t("interval_1m")
+                : `${Math.round(cardState.interval_days)} ${t("unit_day")}`}
+            </Text>
+          </View>
+        ) : null}
 
         {/* Other decks */}
         <View style={{ gap: spacing.xs }}>
@@ -355,6 +436,14 @@ const useStyles = makeStyles((colors) => ({
     shadowOffset: { width: 0, height: 4 },
     elevation: 2,
   },
+  scheduleRow: {
+    alignItems: "center",
+    gap: spacing.xs,
+    backgroundColor: colors.brandTertiary,
+    borderRadius: radius.md,
+    padding: spacing.sm,
+  },
+  scheduleText: { fontSize: 11, fontWeight: "700", color: colors.onBrandTertiary, flex: 1 },
   deckName: { fontSize: 13, fontWeight: "700", color: colors.onSurface },
   deckMeta: { fontSize: 11, color: colors.muted, marginTop: 1 },
 } as const));
