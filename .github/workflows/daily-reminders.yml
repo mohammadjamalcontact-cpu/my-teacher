@@ -1,0 +1,53 @@
+name: Daily study reminders
+
+# 15:00 UTC is 18:00 in Asia/Amman (Jordan has no daylight saving shift).
+on:
+  schedule:
+    - cron: "0 15 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  remind:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Call the reminder endpoint
+        env:
+          API_BASE_URL: ${{ secrets.API_BASE_URL }}
+          CRON_SECRET: ${{ secrets.CRON_SECRET }}
+        run: |
+          set -euo pipefail
+          if [ -z "${API_BASE_URL}" ] || [ -z "${CRON_SECRET}" ]; then
+            echo "Missing API_BASE_URL or CRON_SECRET repository secret." >&2
+            exit 1
+          fi
+          case "${API_BASE_URL}" in
+            https://*) ;;
+            http://127.0.0.1*|http://localhost*) echo "Local test URL. The secret is not encrypted." >&2 ;;
+            *)
+              echo "API_BASE_URL must start with https:// so the secret stays encrypted." >&2
+              exit 1
+              ;;
+          esac
+          url="${API_BASE_URL%/}/api/admin/notifications/run-reminders"
+          code="$(curl --silent --show-error \
+            --connect-timeout 15 \
+            --max-time 120 \
+            --request POST \
+            --header "X-Cron-Secret: ${CRON_SECRET}" \
+            --output /tmp/reminders.json \
+            --write-out '%{http_code}' \
+            "$url")"
+          echo "HTTP ${code}"
+          # The endpoint returns counts only. It never returns tokens or words.
+          cat /tmp/reminders.json
+          echo
+          case "${code}" in
+            2??) echo "Reminder run finished." ;;
+            *)
+              echo "Reminder run failed. The server did not return success." >&2
+              exit 1
+              ;;
+          esac
