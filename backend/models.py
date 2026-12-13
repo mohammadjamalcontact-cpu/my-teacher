@@ -66,6 +66,8 @@ class UserDoc(BaseDocument):
     notif_tutor: bool = True
     # Relative path of the profile picture, e.g. "/api/avatars/av_1a2b". None = no picture.
     avatar_url: Optional[str] = None
+    # Set when the student switches the in-app calculator shortcut on.
+    calculator_enabled: bool = False
     completed_lesson_ids: List[str] = []
     last_lesson_id: Optional[str] = None
     banned: bool = False
@@ -87,6 +89,69 @@ class UserAvatarDoc(BaseDocument):
     mime: str  # image/jpeg | image/png | image/webp
     data: str  # base64 of the image bytes
     size_bytes: int
+    created_at: datetime = Field(default_factory=utcnow)
+
+
+# --------------------------------------------------------------- student data
+# These collections hold a student's own work, so it survives a new phone, a
+# reinstall or a second device. Every query filters on user_id.
+
+
+class SavedLessonDoc(BaseDocument):
+    """One lesson the student saved. One row per student and lesson."""
+
+    user_id: str
+    lesson_id: str
+    created_at: datetime = Field(default_factory=utcnow)
+
+
+class GlossaryTermDoc(BaseDocument):
+    """One glossary term the student wrote. Platform lesson terms are not stored here."""
+
+    term_id: str
+    user_id: str
+    en: str
+    ar: str
+    definition_en: str = ""
+    definition_ar: str = ""
+    example_en: str = ""
+    example_ar: str = ""
+    category: str = "General"
+    collection: str = ""
+    phonetic: str = ""
+    part_of_speech: str = ""
+    note: str = ""
+    learned: bool = False
+    created_at: datetime = Field(default_factory=utcnow)
+    updated_at: datetime = Field(default_factory=utcnow)
+
+
+class FlashcardReviewDoc(BaseDocument):
+    """Spaced-repetition state for one card. One row per student and card."""
+
+    user_id: str
+    card_id: str  # lesson_<lesson_id>
+    ease: float = 2.5  # SM-2 style ease factor
+    interval_days: float = 0.0  # current gap between reviews
+    reps: int = 0  # successful reviews in a row
+    lapses: int = 0  # times the student pressed Again
+    review_count: int = 0
+    last_rating: str = ""  # again | good | easy
+    last_reviewed_at: datetime = Field(default_factory=utcnow)
+    next_review_at: datetime = Field(default_factory=utcnow)
+    created_at: datetime = Field(default_factory=utcnow)
+    updated_at: datetime = Field(default_factory=utcnow)
+
+
+class SupportRequestDoc(BaseDocument):
+    """One message a student sent to support from the Help Center."""
+
+    request_id: str
+    user_id: str
+    email: str
+    category: str = "general"  # general | account | learning | technical | feedback | report
+    message: str
+    status: str = "open"  # open | closed
     created_at: datetime = Field(default_factory=utcnow)
 
 
