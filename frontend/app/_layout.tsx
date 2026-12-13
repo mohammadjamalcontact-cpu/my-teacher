@@ -1,5 +1,6 @@
 import { QueryClientProvider } from "@tanstack/react-query";
-import { Stack } from "expo-router";
+import { Stack, useRouter } from "expo-router";
+import { useCallback } from "react";
 import { LogBox, StyleSheet, Text, View } from "react-native";
 import { GestureHandlerRootView } from "react-native-gesture-handler";
 import { KeyboardProvider } from "react-native-keyboard-controller";
@@ -9,6 +10,7 @@ import { StatusBar } from "expo-status-bar";
 import { ErrorBoundary } from "@/src/components/error-boundary";
 import { queryClient } from "@/src/query-client";
 import { AuthProvider, useAuth } from "@/src/auth";
+import { usePushTaps } from "@/src/push";
 import { LanguageProvider, useI18n } from "@/src/i18n";
 import { ToastProvider } from "@/src/toast";
 import { AuthScreen } from "@/src/screens/AuthScreen";
@@ -48,6 +50,11 @@ export default function RootLayout() {
   // instead of a blank app. GestureHandlerRootView must wrap the whole tree
   // or any gesture/swipe/drawer screen crashes in Expo Go.
   const { scheme, colors } = useTheme();
+  const router = useRouter();
+  // A tap on a push opens the screen named in its data.route.
+  const openRoute = useCallback((route: string) => router.push(route as never), [router]);
+  usePushTaps(openRoute);
+
   return (
     <GestureHandlerRootView style={styles.root}>
       <StatusBar style={scheme === "dark" ? "light" : "dark"} />

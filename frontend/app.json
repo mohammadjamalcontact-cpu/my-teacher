@@ -20,7 +20,7 @@
         "backgroundColor": "#000000"
       },
       "package": "com.emergent.studyhubapp.jv4eof",
-      "permissions": ["RECORD_AUDIO"]
+      "permissions": ["RECORD_AUDIO", "POST_NOTIFICATIONS"]
     },
     "web": {
       "bundler": "metro",
@@ -51,6 +51,12 @@
         }
       ],
       "expo-video",
+      [
+        "expo-notifications",
+        {
+          "color": "#A23F00"
+        }
+      ],
       "@react-native-vector-icons/ionicons"
     ],
     "experiments": {

@@ -3,6 +3,7 @@
 import { createContext, useContext, useEffect, useState, type PropsWithChildren } from "react";
 
 import { api, clearToken, getToken, setToken } from "@/src/api";
+import { registerPush, unregisterPush } from "@/src/push";
 
 export type AuthUser = {
   user_id: string;
@@ -15,6 +16,7 @@ export type AuthUser = {
   streak_count: number;
   notif_streak: boolean;
   notif_tutor: boolean;
+  timezone?: string;
   avatar_url?: string | null;
   created_at?: string | null;
 };
@@ -57,7 +59,14 @@ export function AuthProvider({ children }: PropsWithChildren) {
     })();
   }, []);
 
+  // Ask for push permission once the student is inside the app.
+  useEffect(() => {
+    if (status === "authed") void registerPush();
+  }, [status]);
+
   const signOut = async () => {
+    // Stop push for this phone only, while the token still works.
+    await unregisterPush();
     try {
       await api("/auth/logout", { method: "POST", body: {} });
     } catch {

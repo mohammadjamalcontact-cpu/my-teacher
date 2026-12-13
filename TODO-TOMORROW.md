@@ -52,10 +52,16 @@ Goal for tomorrow: finish the parts that show "Not ready yet", and fix the parts
 - Security note: `GET /api/avatars/{id}` sends only the photo bytes. The type comes from the bytes (JPEG, PNG, WebP) and never from the file name. It sends no MongoDB document and no other user data. It adds `X-Content-Type-Options: nosniff`, so the browser cannot treat the bytes as HTML or SVG. A guessed id gives a plain 404.
 
 ### 5. Real notifications for students
-- Today: the 5 switches save on the server, but the server sends nothing. No push, no email.
-- Add: push notifications (Expo Notifications) for learning reminders and new lessons. Add a daily reminder time the student can set.
-- DONE (13 Dec, verified): the two switches on the Profile page (`notif_streak`, `notif_tutor`) now save on the server and match the Account Notifications page.
-- Still missing: the server sends no push notification and no email to any student. This needs `expo-notifications` and a real phone build.
+- DONE (13 Dec, backend tests + web check): the server now sends push notifications through the Expo Push Service.
+  - Devices: `POST /api/users/me/push-token` saves one device with the student's timezone (default `Asia/Amman`). A student can have many devices. A device has one owner: a new sign-in moves it. `DELETE /api/users/me/push-token` removes one device on sign-out and leaves the others alone.
+  - Delivery: batches of 100. A dead token (`DeviceNotRegistered`) is deleted. A failure is logged with the token id and user id, never the token. `notif_email` is separate and never blocks push.
+  - Preferences: lesson → `notif_learning`, quiz/assignment → `notif_assignments`, material → `notif_materials`, tutor → `notif_tutor`, streak → `notif_streak`, broadcast → `notif_announcements`.
+  - Daily reminder: `POST /api/admin/notifications/run-reminders` with header `X-Cron-Secret` (server env `CRON_SECRET`). One reminder per student per local day, even if cron runs twice (unique `reminder_log`). "Studied today" means a finished lesson, a quiz attempt or a pronunciation attempt since local midnight — opening the app does not count.
+  - Duplicate send: each notification row is claimed before the send, so a retry sends nothing.
+  - App: `expo-notifications` asks for permission after sign-in, saves the token, refreshes it when Expo changes it, and opens `data.route` on a tap. The in-app center is unchanged.
+  - Tests: `backend/tests/test_push_notifications.py` (12 passed, fake Expo server, no Expo account). Full backend suite: 34 passed. `tsc --noEmit`: 0 errors.
+- Still missing: push needs a real phone build (EAS or prebuild). The web preview and Expo Go cannot receive it. Email is still not sent. There is no student-facing screen for the reminder time or timezone; the phone sends its own timezone.
+- To send the daily reminder, call the endpoint once a day from outside. Example: `curl -X POST https://<server>/api/admin/notifications/run-reminders -H "X-Cron-Secret: $CRON_SECRET"`. Set `CRON_SECRET` on the server and `EXPO_PUSH_URL` only for tests.
 
 ---
 

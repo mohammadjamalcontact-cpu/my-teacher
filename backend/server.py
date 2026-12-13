@@ -7,12 +7,14 @@ notifications and an admin area.
 import asyncio
 import base64
 import difflib
+import hmac
 import json
 import logging
 import os
 import re
 import time
 import uuid
+import zoneinfo
 from contextlib import suppress
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -40,6 +42,8 @@ from models import (
     NotificationDoc,
     PhraseDoc,
     PronunciationAttemptDoc,
+    PushTokenDoc,
+    ReminderLogDoc,
     QuizAnswerRecord,
     QuizAttemptDoc,
     QuizSessionDoc,
@@ -51,6 +55,7 @@ from models import (
     serialize,
     utcnow,
 )
+from push import build_payload, send_push
 from seed import seed
 
 ROOT_DIR = Path(__file__).parent
@@ -63,6 +68,8 @@ EMERGENT_LLM_KEY = os.environ["EMERGENT_LLM_KEY"]
 
 TUTOR_MODEL = ("openai", "gpt-5.6-terra")
 FEEDBACK_MODEL = ("openai", "gpt-5.4-mini")
+# The default clock for a student. The phone sends its own on push sign-up.
+DEFAULT_TIMEZONE = "Asia/Amman"
 
 mongo_url = MONGO_URL
 client = AsyncIOMotorClient(mongo_url)
@@ -120,6 +127,19 @@ INDEXES: Dict[str, List[IndexModel]] = {
     "notifications": [
         IndexModel([("created_at", DESCENDING)], name="created_at_desc"),
         IndexModel([("user_id", ASCENDING)], name="user_id"),
+        IndexModel([("notif_id", ASCENDING)], name="notif_id", unique=True),
+    ],
+    "push_tokens": [
+        IndexModel([("token", ASCENDING)], name="token", unique=True),
+        IndexModel([("user_id", ASCENDING)], name="user_id"),
+        IndexModel([("token_id", ASCENDING)], name="token_id", unique=True),
+    ],
+    "reminder_log": [
+        IndexModel(
+            [("user_id", ASCENDING), ("kind", ASCENDING), ("day", ASCENDING)],
+            name="user_kind_day",
+            unique=True,
+        ),
     ],
     "tutor_chats": [
         IndexModel([("chat_id", ASCENDING)], name="chat_id", unique=True),
@@ -194,6 +214,7 @@ def public_user(user: dict) -> dict:
         "notif_email": user.get("notif_email", False),
         "notif_streak": user.get("notif_streak", True),
         "notif_tutor": user.get("notif_tutor", True),
+        "timezone": user.get("timezone", DEFAULT_TIMEZONE),
         "avatar_url": user.get("avatar_url") or None,
         "provider": user.get("provider", "password"),
         "created_at": serialize(user.get("created_at")),
@@ -422,6 +443,8 @@ async def delete_me(input: DeleteAccountInput, user: dict = Depends(get_current_
     await db.pronunciation_attempts.delete_many({"user_id": uid})
     await db.lesson_progress.delete_many({"user_id": uid})
     await db.notifications.delete_many({"user_id": uid})
+    await db.push_tokens.delete_many({"user_id": uid})
+    await db.reminder_log.delete_many({"user_id": uid})
     await db.user_avatars.delete_many({"user_id": uid})
     await db.user_sessions.delete_many({"user_id": uid})
     await db.users.delete_one({"user_id": uid})
@@ -462,6 +485,7 @@ class ProfileUpdate(BaseModel):
     notif_email: Optional[bool] = None
     notif_streak: Optional[bool] = None
     notif_tutor: Optional[bool] = None
+    timezone: Optional[str] = None
 
 
 @app.patch("/api/users/me")
@@ -496,6 +520,11 @@ async def update_me(input: ProfileUpdate, user: dict = Depends(get_current_user)
         value = getattr(input, field)
         if value is not None:
             updates[field] = bool(value)
+    if input.timezone is not None:
+        zone = clean_timezone(input.timezone)
+        if not zone:
+            raise HTTPException(status_code=400, detail="Unknown timezone")
+        updates["timezone"] = zone
     if updates:
         await db.users.update_one({"user_id": user["user_id"]}, {"$set": updates})
     fresh = await db.users.find_one({"user_id": user["user_id"]}, {"_id": 0})
@@ -1443,6 +1472,278 @@ async def mark_read(input: ReadInput, user: dict = Depends(get_current_user)):
     return {"ok": True}
 
 
+# ------------------------------------------------- push delivery and reminders
+# Push rules:
+# - Only the token id and the user id reach a log. Never the token itself.
+# - The notif_* switch for the kind gates the push. notif_email gates email only.
+# - The notification row is claimed before the send, so a retry sends once.
+
+PUSH_PREFERENCE_BY_TYPE: Dict[str, str] = {
+    "lesson": "notif_learning",
+    "quiz": "notif_assignments",
+    "assignment": "notif_assignments",
+    "material": "notif_materials",
+    "tutor": "notif_tutor",
+    "streak": "notif_streak",
+    "announcement": "notif_announcements",
+}
+PUSH_PREFERENCE_DEFAULTS: Dict[str, bool] = {"notif_announcements": False}
+PUSH_ROUTE_BY_TYPE: Dict[str, str] = {
+    "lesson": "/library",
+    "quiz": "/practice",
+    "assignment": "/practice",
+    "material": "/library",
+    "tutor": "/tutor",
+    "streak": "/progress",
+    "announcement": "/notifications",
+}
+PUSH_USER_FIELDS = {
+    "_id": 0,
+    "user_id": 1,
+    "language": 1,
+    "banned": 1,
+    "notif_learning": 1,
+    "notif_assignments": 1,
+    "notif_materials": 1,
+    "notif_announcements": 1,
+    "notif_streak": 1,
+    "notif_tutor": 1,
+}
+
+
+def clean_timezone(name: str) -> Optional[str]:
+    text = (name or "").strip()[:64]
+    if not text:
+        return None
+    try:
+        zoneinfo.ZoneInfo(text)
+    except Exception:
+        return None
+    return text
+
+
+def push_is_allowed(student: dict, kind: str, is_broadcast: bool) -> bool:
+    """Which notif_* switch covers this kind. Email settings are not read here."""
+    preference = "notif_announcements" if is_broadcast else PUSH_PREFERENCE_BY_TYPE.get(kind)
+    if preference is None:
+        return True  # personal system note, e.g. the welcome message
+    return bool(student.get(preference, PUSH_PREFERENCE_DEFAULTS.get(preference, True)))
+
+
+async def deliver_notification(notif: dict) -> dict:
+    """Push one saved notification to the phones that should get it."""
+    empty = {"sent": 0, "failed": 0, "removed": 0}
+    # Claim the row first, so two workers or a retry cannot send it twice.
+    claimed = await db.notifications.find_one_and_update(
+        {"notif_id": notif["notif_id"], "push_claimed_at": {"$exists": False}},
+        {"$set": {"push_claimed_at": utcnow()}},
+    )
+    if not claimed:
+        return {**empty, "skipped": "already claimed"}
+
+    kind = notif.get("type", "system")
+    is_broadcast = not notif.get("user_id")
+    if is_broadcast:
+        students = await db.users.find(
+            {"role": "student", "banned": {"$ne": True}}, PUSH_USER_FIELDS
+        ).to_list(20000)
+    else:
+        one = await db.users.find_one(
+            {"user_id": notif["user_id"], "banned": {"$ne": True}}, PUSH_USER_FIELDS
+        )
+        students = [one] if one else []
+    allowed = {s["user_id"]: s for s in students if push_is_allowed(s, kind, is_broadcast)}
+    if not allowed:
+        return {**empty, "skipped": "every student turned this kind off"}
+
+    tokens = await db.push_tokens.find({"user_id": {"$in": list(allowed)}}, {"_id": 0}).to_list(20000)
+    if not tokens:
+        return {**empty, "skipped": "no device"}
+
+    messages = []
+    for doc in tokens:
+        student = allowed.get(doc["user_id"])
+        if not student:
+            continue
+        arabic = student.get("language") == "ar"
+        title = (notif.get("title_ar") if arabic else notif.get("title_en")) or notif.get("title_en") or notif.get("title_ar") or "StudentHub"
+        body = (notif.get("body_ar") if arabic else notif.get("body_en")) or ""
+        messages.append(
+            {
+                "token_id": doc["token_id"],
+                "user_id": doc["user_id"],
+                "payload": build_payload(
+                    doc["token"],
+                    title,
+                    body,
+                    {
+                        "notif_id": notif["notif_id"],
+                        "type": kind,
+                        "route": PUSH_ROUTE_BY_TYPE.get(kind, "/notifications"),
+                    },
+                ),
+            }
+        )
+    summary = await send_push(messages)
+    removed = summary.get("removed_token_ids") or []
+    if removed:
+        await db.push_tokens.delete_many({"token_id": {"$in": removed}})
+        logger.info("Removed %d push tokens that no device owns", len(removed))
+    return {"sent": summary["sent"], "failed": summary["failed"], "removed": len(removed)}
+
+
+EXPO_TOKEN_RE = re.compile(r"^(ExponentPushToken|ExpoPushToken)\[[A-Za-z0-9_\-]{4,120}\]$")
+
+
+class PushTokenInput(BaseModel):
+    token: str = Field(min_length=8, max_length=160)
+    platform: str = "unknown"
+    timezone: Optional[str] = None
+
+
+@app.post("/api/users/me/push-token")
+async def register_push_token(input: PushTokenInput, user: dict = Depends(get_current_user)):
+    """Save one device. One device has one owner, so an old account loses it."""
+    token = input.token.strip()
+    if not EXPO_TOKEN_RE.match(token):
+        raise HTTPException(status_code=400, detail="This is not a valid Expo push token")
+    platform = input.platform if input.platform in ("ios", "android") else "unknown"
+    now = utcnow()
+    uid = user["user_id"]
+
+    async def save() -> None:
+        await db.push_tokens.update_one(
+            {"user_id": uid, "token": token},
+            {
+                "$set": {"platform": platform, "updated_at": now},
+                "$setOnInsert": {"token_id": f"pt_{uuid.uuid4().hex[:12]}", "created_at": now},
+            },
+            upsert=True,
+        )
+
+    await db.push_tokens.delete_many({"token": token, "user_id": {"$ne": uid}})
+    try:
+        await save()
+    except DuplicateKeyError:
+        await db.push_tokens.delete_many({"token": token, "user_id": {"$ne": uid}})
+        await save()
+
+    zone = clean_timezone(input.timezone or "")
+    if zone:
+        await db.users.update_one({"user_id": uid}, {"$set": {"timezone": zone}})
+    return {"ok": True, "timezone": zone or user.get("timezone", DEFAULT_TIMEZONE)}
+
+
+class PushTokenDeleteInput(BaseModel):
+    token: str = Field(min_length=8, max_length=160)
+
+
+@app.delete("/api/users/me/push-token")
+async def remove_push_token(input: PushTokenDeleteInput, user: dict = Depends(get_current_user)):
+    """Sign-out removes this phone only. Other devices keep their push."""
+    result = await db.push_tokens.delete_many({"user_id": user["user_id"], "token": input.token.strip()})
+    return {"ok": True, "removed": result.deleted_count}
+
+
+async def require_cron(request: Request) -> None:
+    """The daily reminder endpoint opens only with the server secret."""
+    secret = os.environ.get("CRON_SECRET", "")
+    if not secret:
+        raise HTTPException(status_code=503, detail="Daily reminders are not set up on this server")
+    given = request.headers.get("X-Cron-Secret", "")
+    if not hmac.compare_digest(given, secret):
+        raise HTTPException(status_code=401, detail="Not allowed")
+
+
+def local_day_start(tz_name: Optional[str]) -> tuple:
+    """The student's calendar day and the UTC moment that day started."""
+    try:
+        tz = zoneinfo.ZoneInfo(tz_name or DEFAULT_TIMEZONE)
+    except Exception:
+        tz = zoneinfo.ZoneInfo(DEFAULT_TIMEZONE)
+    now = datetime.now(timezone.utc).astimezone(tz)
+    return now.strftime("%Y-%m-%d"), now.replace(hour=0, minute=0, second=0, microsecond=0).astimezone(timezone.utc)
+
+
+async def studied_since(user_id: str, start_utc: datetime) -> bool:
+    """Real study work today: a lesson finished, a quiz attempt or a practice run.
+    Opening the app or the notice list does not count."""
+    if await db.lesson_progress.find_one({"user_id": user_id, "completed_at": {"$gte": start_utc}}):
+        return True
+    if await db.quiz_attempts.find_one({"user_id": user_id, "created_at": {"$gte": start_utc}}):
+        return True
+    if await db.pronunciation_attempts.find_one({"user_id": user_id, "created_at": {"$gte": start_utc}}):
+        return True
+    return False
+
+
+@app.post("/api/admin/notifications/run-reminders", dependencies=[Depends(require_cron)])
+async def run_daily_reminders():
+    """One study reminder per student per local day. Safe to call more than once."""
+    summary = {
+        "students": 0,
+        "sent": 0,
+        "failed": 0,
+        "skipped_studied": 0,
+        "skipped_preference": 0,
+        "skipped_duplicate": 0,
+        "skipped_no_device": 0,
+    }
+    students = await db.users.find(
+        {"role": "student", "banned": {"$ne": True}}, {"_id": 0}
+    ).to_list(20000)
+    summary["students"] = len(students)
+    for student in students:
+        uid = student["user_id"]
+        if not student.get("notif_streak", True):
+            summary["skipped_preference"] += 1
+            continue
+        day, start_utc = local_day_start(student.get("timezone"))
+        if await studied_since(uid, start_utc):
+            summary["skipped_studied"] += 1
+            continue
+        if not await db.push_tokens.find_one({"user_id": uid}, {"_id": 0, "token_id": 1}):
+            summary["skipped_no_device"] += 1
+            continue
+        if await db.reminder_log.find_one({"user_id": uid, "kind": "streak", "day": day}, {"_id": 0}):
+            summary["skipped_duplicate"] += 1
+            continue
+        try:
+            await db.reminder_log.insert_one(
+                ReminderLogDoc(
+                    reminder_id=f"rem_{uuid.uuid4().hex[:12]}",
+                    user_id=uid,
+                    kind="streak",
+                    day=day,
+                ).to_mongo()
+            )
+        except DuplicateKeyError:
+            # A second cron run got here first. Send nothing.
+            summary["skipped_duplicate"] += 1
+            continue
+        days = int(student.get("streak_count", 0) or 0)
+        if days > 0:
+            body_en = f"One lesson, quiz or practice today keeps your {days}-day streak."
+            body_ar = f"درس أو اختبار أو تدريب واحد اليوم يحفظ سلسلتك ({days} يوم)."
+        else:
+            body_en = "Start a streak today with one short lesson, quiz or practice."
+            body_ar = "ابدأ سلسلتك اليوم بدرس أو اختبار أو تدريب قصير."
+        notif = NotificationDoc(
+            notif_id=f"ntf_{uuid.uuid4().hex[:12]}",
+            user_id=uid,
+            type="streak",
+            title_en="Keep your streak alive 🔥",
+            title_ar="حافظ على سلسلتك 🔥",
+            body_en=body_en,
+            body_ar=body_ar,
+        )
+        await db.notifications.insert_one(notif.to_mongo())
+        result = await deliver_notification(notif.to_mongo())
+        summary["sent"] += result.get("sent", 0)
+        summary["failed"] += result.get("failed", 0)
+    return summary
+
+
 # ---------------------------------------------------------------- admin area
 
 
@@ -1630,7 +1931,9 @@ async def admin_broadcast(input: BroadcastInput, admin: dict = Depends(require_a
         body_ar=input.body_ar,
     )
     await db.notifications.insert_one(notif.to_mongo())
-    return {"ok": True}
+    # The in-app list is saved first. A push that fails cannot lose the notice.
+    delivery = await deliver_notification(notif.to_mongo())
+    return {"ok": True, "push": delivery}
 
 
 # ------------------------------------------------------------------- startup

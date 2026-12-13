@@ -205,34 +205,6 @@ PHRASES = [
     {"phrase_id": "ph_ar_3", "lang": "ar", "level": "university", "text_en": "Seeking knowledge is a duty for everyone", "text_ar": "طلب العلم فريضة على كل مسلم", "hint_en": "Make the emphatic ف in «فريضة» strong and full.", "hint_ar": "اجعل صوت الفاء المفخّمة في «فريضة» قويًا وواضحًا."},
 ]
 
-NOTIFICATIONS = [
-    {
-        "notif_id": "ntf_welcome",
-        "type": "system",
-        "title_en": "Welcome to StudentHub! 🎉",
-        "title_ar": "مرحبًا بك في ستودنت هب! 🎉",
-        "body_en": "Start with a lesson or say hello to your AI tutor. Your learning journey begins now.",
-        "body_ar": "ابدأ بدرس أو حيّ معلّمك الذكي. رحلة تعلمك تبدأ الآن.",
-    },
-    {
-        "notif_id": "ntf_new_lesson",
-        "type": "lesson",
-        "title_en": "New lesson: The Water Cycle",
-        "title_ar": "درس جديد: دورة الماء في الطبيعة",
-        "body_en": "A fresh presentation about the water cycle is waiting for you in the library.",
-        "body_ar": "عرض تقديمي جديد عن دورة الماء ينتظرك في المكتبة.",
-    },
-    {
-        "notif_id": "ntf_quiz",
-        "type": "quiz",
-        "title_en": "Challenge: Algebra Basics quiz",
-        "title_ar": "تحدٍّ: اختبار أساسيات الجبر",
-        "body_en": "How many can you get right? Try the Algebra Basics quiz and earn points.",
-        "body_ar": "كم سؤالًا ستجيب عنه بشكل صحيح؟ جرّب اختبار أساسيات الجبر واكسب النقاط.",
-    },
-]
-
-
 async def seed(db: AsyncIOMotorDatabase) -> None:
     if await db.users.count_documents({}) > 0:
         return
@@ -271,5 +243,3 @@ async def seed(db: AsyncIOMotorDatabase) -> None:
     for phrase in PHRASES:
         await db.pronunciation_phrases.insert_one(PhraseDoc(**phrase).to_mongo())
 
-    for notif in NOTIFICATIONS:
-        await db.notifications.insert_one({**notif, "user_id": None, "read_by": [], "created_at": now})

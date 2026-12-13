@@ -64,6 +64,8 @@ class UserDoc(BaseDocument):
     last_active_date: Optional[str] = None
     notif_streak: bool = True
     notif_tutor: bool = True
+    # The student's own clock, so a daily reminder comes at the right local day.
+    timezone: str = "Asia/Amman"
     # Relative path of the profile picture, e.g. "/api/avatars/av_1a2b". None = no picture.
     avatar_url: Optional[str] = None
     completed_lesson_ids: List[str] = []
@@ -237,12 +239,35 @@ class PronunciationAttemptDoc(BaseDocument):
 class NotificationDoc(BaseDocument):
     notif_id: str
     user_id: Optional[str] = None  # None = broadcast to everyone
-    type: str = "system"  # system | lesson | quiz | tutor
+    type: str = "system"  # system | lesson | quiz | tutor | streak | assignment | material | announcement
     title_en: str
     title_ar: str
     body_en: str = ""
     body_ar: str = ""
     read_by: List[str] = []
+    # Set once, before the push is sent. A retry sees it and sends nothing.
+    push_claimed_at: Optional[datetime] = None
+    created_at: datetime = Field(default_factory=utcnow)
+
+
+class PushTokenDoc(BaseDocument):
+    """One device push address. A student can have many devices."""
+
+    token_id: str
+    user_id: str
+    token: str  # Expo token, e.g. ExponentPushToken[xxxx]
+    platform: str = "unknown"  # ios | android | unknown
+    created_at: datetime = Field(default_factory=utcnow)
+    updated_at: datetime = Field(default_factory=utcnow)
+
+
+class ReminderLogDoc(BaseDocument):
+    """One daily reminder for one student. The unique index stops a second send."""
+
+    reminder_id: str
+    user_id: str
+    kind: str = "streak"
+    day: str  # YYYY-MM-DD in the student's timezone
     created_at: datetime = Field(default_factory=utcnow)
 
 
