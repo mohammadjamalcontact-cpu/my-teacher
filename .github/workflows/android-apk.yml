@@ -2,33 +2,77 @@ name: Android APK
 
 on:
   workflow_dispatch:
+  push:
+    branches:
+      - release/android-studenthub
 
 jobs:
   build-android-apk:
     name: Build StudentHub APK
     runs-on: ubuntu-latest
+    env:
+      EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+      EXPO_PUBLIC_BACKEND_URL: ${{ secrets.EXPO_PUBLIC_BACKEND_URL }}
     defaults:
       run:
         working-directory: frontend
     steps:
       - name: Checkout release branch
         uses: actions/checkout@v4
+
       - name: Set up Node.js
         uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: yarn
           cache-dependency-path: frontend/yarn.lock
+
       - name: Install dependencies
-        run: yarn install --frozen-lockfile
-      - name: Build APK with EAS
+        # Refresh the lockfile in the runner because expo-notifications was added
+        # to package.json while preserving all already locked package versions.
+        run: yarn install --non-interactive
+
+      - name: Validate required release settings and backend
+        run: |
+          test -n "$EXPO_TOKEN" || (echo "::error::Missing GitHub Actions secret EXPO_TOKEN" && exit 1)
+          test -n "$EXPO_PUBLIC_BACKEND_URL" || (echo "::error::Missing GitHub Actions secret EXPO_PUBLIC_BACKEND_URL" && exit 1)
+          case "$EXPO_PUBLIC_BACKEND_URL" in
+            https://*) ;;
+            *) echo "::error::EXPO_PUBLIC_BACKEND_URL must be an HTTPS base URL"; exit 1 ;;
+          esac
+          BACKEND_URL="${EXPO_PUBLIC_BACKEND_URL%/}"
+          HEALTH="$(curl --fail --silent --show-error --retry 3 --retry-delay 5 --retry-connrefused --max-time 25 "$BACKEND_URL/health")"
+          echo "$HEALTH" | grep -Eq '"status"[[:space:]]*:[[:space:]]*"ok"' || (echo "::error::StudentHub backend health check did not return status=ok" && exit 1)
+          echo "StudentHub backend health check passed."
+
+      - name: Configure EAS
         uses: expo/expo-github-action@v8
         with:
           eas-version: latest
           token: ${{ secrets.EXPO_TOKEN }}
-      - name: Submit EAS build
-        env:
-          EXPO_PUBLIC_BACKEND_URL: ${{ secrets.EXPO_PUBLIC_BACKEND_URL }}
+
+      - name: Initialize or link the StudentHub EAS project
+        run: eas init --account MohammadJamal --force --non-interactive
+
+      - name: Synchronize the production API URL to EAS
+        run: eas env:set --name EXPO_PUBLIC_BACKEND_URL --value "$EXPO_PUBLIC_BACKEND_URL" --environment production --visibility plaintext --non-interactive
+
+      - name: Build Android APK and wait for completion
+        run: eas build --platform android --profile production-apk --non-interactive --wait
+
+      - name: Download the finished APK
         run: |
-          test -n "$EXPO_PUBLIC_BACKEND_URL" || (echo "Missing EXPO_PUBLIC_BACKEND_URL secret" && exit 1)
-          eas build --platform android --profile production-apk --non-interactive
+          eas build:download --platform android --non-interactive
+          APK_PATH="$(find . -maxdepth 2 -type f -name '*.apk' -print -quit)"
+          test -n "$APK_PATH" || (echo "::error::EAS build completed but no APK file was downloaded" && exit 1)
+          mkdir -p dist
+          cp "$APK_PATH" dist/StudentHub.apk
+          ls -lh dist/StudentHub.apk
+
+      - name: Upload installable APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: StudentHub-Android-APK
+          path: frontend/dist/StudentHub.apk
+          if-no-files-found: error
+          retention-days: 30
