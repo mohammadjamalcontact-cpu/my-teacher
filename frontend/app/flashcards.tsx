@@ -107,7 +107,11 @@ export default function FlashcardsScreen() {
   }, [deck, progressById]);
   const card = orderedDeck[index] ?? null;
   const cardState = card ? progressById.get(`lesson_${card.lesson_id}`) : undefined;
-  const dueCount = progress.data?.due_count ?? 0;
+  // A card is due when it was never reviewed, or when its next review has passed.
+  const dueCount = deck.filter((lesson) => {
+    const state = progressById.get(`lesson_${lesson.lesson_id}`);
+    return !state || state.due;
+  }).length;
   const percent = deck.length ? Math.round(((index + 1) / deck.length) * 100) : 0;
 
   useEffect(() => {
