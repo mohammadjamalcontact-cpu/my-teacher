@@ -45,6 +45,11 @@ Goal for tomorrow: finish the parts that show "Not ready yet", and fix the parts
   - Tests: `backend/tests/test_profile_picture.py` (6 passed) — save and show, bad file refused, 2 MB limit, replace deletes the old bytes, remove clears it, sign-in needed. Full backend suite: 22 passed.
   - Preview check: signed in, uploaded a 128×128 PNG, saw it in Personal Info, Profile, Home and Library. "Remove photo" cleared it and showed the toast. A second upload replaced it.
 - Still missing: the photo has no separate crop screen and the app does not shrink very large photos on the phone before upload; the 2 MB server limit does the check.
+- Follow-up checklist (needs a real phone):
+  - [ ] Test gallery permissions and uploads on a real Android phone and a real iPhone.
+  - [ ] Check the Arabic RTL layout on the photo screens.
+  - [ ] Check the photo shows after signing in on another device.
+- Security note: `GET /api/avatars/{id}` sends only the photo bytes. The type comes from the bytes (JPEG, PNG, WebP) and never from the file name. It sends no MongoDB document and no other user data. It adds `X-Content-Type-Options: nosniff`, so the browser cannot treat the bytes as HTML or SVG. A guessed id gives a plain 404.
 
 ### 5. Real notifications for students
 - Today: the 5 switches save on the server, but the server sends nothing. No push, no email.

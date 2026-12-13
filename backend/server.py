@@ -568,10 +568,17 @@ async def get_avatar(avatar_id: str):
     doc = await db.user_avatars.find_one({"avatar_id": avatar_id}, {"_id": 0})
     if not doc:
         raise HTTPException(status_code=404, detail="Photo not found")
+    # Send only the photo bytes. The type comes from the bytes checked at upload
+    # time, so it is always an image. Never send JSON or a database document here.
     return Response(
         content=base64.b64decode(doc["data"]),
         media_type=doc.get("mime", "image/jpeg"),
-        headers={"Cache-Control": "public, max-age=31536000, immutable"},
+        headers={
+            "Cache-Control": "public, max-age=31536000, immutable",
+            "Content-Disposition": "inline",
+            # Stop the browser from guessing another type, e.g. HTML or SVG.
+            "X-Content-Type-Options": "nosniff",
+        },
     )
 
 

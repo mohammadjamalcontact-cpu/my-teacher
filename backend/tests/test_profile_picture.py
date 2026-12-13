@@ -65,6 +65,14 @@ def test_uploaded_photo_is_saved_and_shown_everywhere():
     assert picture.status_code == 200, picture.text
     assert picture.content == PNG
     assert picture.headers["content-type"] == "image/png"
+    # Only the photo bytes go out. No JSON, no document, no other student data.
+    assert picture.headers["x-content-type-options"] == "nosniff"
+    assert b"user_id" not in picture.content
+
+    # A guessed id gives a short 404 and no data.
+    missing = httpx.get(f"{BASE}/api/avatars/av_doesnotexist", timeout=TIMEOUT)
+    assert missing.status_code == 404
+    assert set(missing.json().keys()) == {"detail"}
 
     # The same URL is in the sign-in answer, so Home, Library and Profile show it.
     me = httpx.get(f"{BASE}/api/auth/me", headers=student["headers"], timeout=TIMEOUT)
