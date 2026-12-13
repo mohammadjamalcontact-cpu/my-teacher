@@ -1,7 +1,7 @@
 {
   "expo": {
     "name": "StudentHub",
-    "slug": "frontend",
+    "slug": "studenthub",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/images/icon.png",
@@ -65,6 +65,7 @@
     ],
     "experiments": {
       "typedRoutes": true
-    }
+    },
+    "owner": "MohammadJamal"
   }
 }
