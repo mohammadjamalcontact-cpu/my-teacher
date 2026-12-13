@@ -1,18 +1,21 @@
-name: Android APK
+name: StudentHub Prototype APK
 
 on:
   workflow_dispatch:
   push:
     branches:
       - release/android-studenthub
+    paths:
+      - "frontend/**"
+      - ".github/workflows/android-apk.yml"
+
+permissions:
+  contents: read
 
 jobs:
   build-android-apk:
-    name: Build StudentHub APK
+    name: Build installable StudentHub prototype
     runs-on: ubuntu-latest
-    env:
-      EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
-      EXPO_PUBLIC_BACKEND_URL: ${{ secrets.EXPO_PUBLIC_BACKEND_URL }}
     defaults:
       run:
         working-directory: frontend
@@ -27,52 +30,41 @@ jobs:
           cache: yarn
           cache-dependency-path: frontend/yarn.lock
 
-      - name: Install dependencies
-        # Refresh the lockfile in the runner because expo-notifications was added
-        # to package.json while preserving all already locked package versions.
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+          cache: gradle
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install JavaScript dependencies
         run: yarn install --non-interactive
 
-      - name: Validate required release settings and backend
+      - name: Type-check the app
+        run: yarn tsc --noEmit
+
+      - name: Generate the native Android project
+        run: npx expo prebuild --platform android --no-install --clean
+
+      - name: Build a directly installable debug APK
         run: |
-          test -n "$EXPO_TOKEN" || (echo "::error::Missing GitHub Actions secret EXPO_TOKEN" && exit 1)
-          test -n "$EXPO_PUBLIC_BACKEND_URL" || (echo "::error::Missing GitHub Actions secret EXPO_PUBLIC_BACKEND_URL" && exit 1)
-          case "$EXPO_PUBLIC_BACKEND_URL" in
-            https://*) ;;
-            *) echo "::error::EXPO_PUBLIC_BACKEND_URL must be an HTTPS base URL"; exit 1 ;;
-          esac
-          BACKEND_URL="${EXPO_PUBLIC_BACKEND_URL%/}"
-          HEALTH="$(curl --fail --silent --show-error --retry 3 --retry-delay 5 --retry-connrefused --max-time 25 "$BACKEND_URL/health")"
-          echo "$HEALTH" | grep -Eq '"status"[[:space:]]*:[[:space:]]*"ok"' || (echo "::error::StudentHub backend health check did not return status=ok" && exit 1)
-          echo "StudentHub backend health check passed."
+          chmod +x android/gradlew
+          cd android
+          ./gradlew assembleDebug --no-daemon --stacktrace
 
-      - name: Configure EAS
-        uses: expo/expo-github-action@v8
-        with:
-          eas-version: latest
-          token: ${{ secrets.EXPO_TOKEN }}
-
-      - name: Initialize or link the StudentHub EAS project
-        run: eas init --account MohammadJamal --force --non-interactive
-
-      - name: Synchronize the production API URL to EAS
-        run: eas env:set --name EXPO_PUBLIC_BACKEND_URL --value "$EXPO_PUBLIC_BACKEND_URL" --environment production --visibility plaintext --non-interactive
-
-      - name: Build Android APK and wait for completion
-        run: eas build --platform android --profile production-apk --non-interactive --wait
-
-      - name: Download the finished APK
+      - name: Copy APK to a clear output filename
         run: |
-          eas build:download --platform android --non-interactive
-          APK_PATH="$(find . -maxdepth 2 -type f -name '*.apk' -print -quit)"
-          test -n "$APK_PATH" || (echo "::error::EAS build completed but no APK file was downloaded" && exit 1)
           mkdir -p dist
-          cp "$APK_PATH" dist/StudentHub.apk
-          ls -lh dist/StudentHub.apk
+          cp android/app/build/outputs/apk/debug/app-debug.apk dist/StudentHub-Prototype.apk
+          ls -lh dist/StudentHub-Prototype.apk
 
-      - name: Upload installable APK
+      - name: Upload StudentHub prototype APK
         uses: actions/upload-artifact@v4
         with:
-          name: StudentHub-Android-APK
-          path: frontend/dist/StudentHub.apk
+          name: StudentHub-Prototype-APK
+          path: frontend/dist/StudentHub-Prototype.apk
           if-no-files-found: error
           retention-days: 30
