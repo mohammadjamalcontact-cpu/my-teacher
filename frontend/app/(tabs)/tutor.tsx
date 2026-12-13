@@ -370,15 +370,15 @@ export default function TutorScreen() {
               <Ionicons name="book-outline" size={12} color={colors.brandPrimary} />
               <Text style={styles.toolText}>{t("my_dictionary")}</Text>
             </Pressable>
-            <Pressable style={styles.tool} onPress={() => showToast(t("not_ready"), "info")}>
-              <Ionicons name="create-outline" size={12} color={colors.muted} />
+            <Pressable style={styles.tool} onPress={() => router.push("/notes")} testID="tutor-tool-notes">
+              <Ionicons name="create-outline" size={12} color={colors.brandPrimary} />
               <Text style={styles.toolText}>{t("my_notes")}</Text>
             </Pressable>
             <Pressable style={styles.tool} onPress={() => router.push("/quizzes")} testID="tutor-tool-practice">
               <Ionicons name="help-circle-outline" size={12} color={colors.muted} />
               <Text style={styles.toolText}>{t("practice_label")}</Text>
             </Pressable>
-            <Pressable style={styles.tool} onPress={() => router.push("/library")} testID="tutor-tool-saved">
+            <Pressable style={styles.tool} onPress={() => router.push("/library?tab=saved")} testID="tutor-tool-saved">
               <Ionicons name="bookmark-outline" size={12} color={colors.muted} />
               <Text style={styles.toolText}>{t("saved_lessons")}</Text>
             </Pressable>
@@ -386,23 +386,6 @@ export default function TutorScreen() {
 
           {/* Composer */}
           <View style={[styles.composer, row(isRTL)]}>
-            <Pressable
-              onPress={() => showToast(t("not_ready"), "info")}
-              style={styles.composerIcon}
-              accessibilityRole="button"
-              accessibilityLabel={t("not_ready")}
-            >
-              <Ionicons name="attach" size={18} color={colors.muted} />
-            </Pressable>
-            <Pressable
-              onPress={() => showToast(t("not_ready"), "info")}
-              style={styles.composerIcon}
-              accessibilityRole="button"
-              accessibilityLabel={t("not_ready")}
-            >
-              <Ionicons name="image-outline" size={18} color={colors.muted} />
-            </Pressable>
-
             <TextInput
               testID="tutor-input"
               value={draft}
@@ -414,12 +397,12 @@ export default function TutorScreen() {
             />
 
             <Pressable
-              onPress={() => showToast(t("not_ready"), "info")}
+              onPress={() => router.push("/voice-tutor")}
               style={styles.composerIcon}
               accessibilityRole="button"
-              accessibilityLabel={t("not_ready")}
+              accessibilityLabel={t("talk_to_ai")}
             >
-              <Ionicons name="mic-outline" size={18} color={colors.muted} />
+              <Ionicons name="mic-outline" size={18} color={colors.brandPrimary} />
             </Pressable>
 
             <Pressable
