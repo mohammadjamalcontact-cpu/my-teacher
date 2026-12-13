@@ -33,8 +33,10 @@ Goal for tomorrow: finish the parts that show "Not ready yet", and fix the parts
   - Every answer is saved in `quiz_attempts` (`answers`, `mode`, `timed_out`).
   - Wrong answers become `mistakes` rows: `new` → `needs_practice` → `mastered`.
   - New screen `/mistakes` with filters, the reason for each answer, and a retry button.
-  - Backend tests: `backend/tests/test_timed_quiz_mistakes.py` (12 passed).
-- Still missing: a timed quiz always opens the first quiz. Add a quiz picker later if students want another subject.
+  - Backend tests: `backend/tests/test_timed_quiz_mistakes.py` (12 passed) and `backend/tests/test_quiz_races_and_recovery.py` (4 passed). Full suite: 16 passed.
+  - Safety checks (13 Dec): a student cannot submit another student's session (404). Four fast submits of one session give one attempt and one mistake (1 × 200, 3 × 409). A refresh gets the same session and the time left on the server. Reviewing one mistake 3 times keeps one record and sets `review_count` to 3.
+- Still missing: a timed quiz always opens the first quiz. Add a quiz picker later if students want another subject. Also, a refresh keeps the countdown but clears the answers picked so far.
+  - Note: only these two test files exist in `backend/tests`, so the full suite is 16 tests. Other endpoints have no tests; a manual smoke check of `/api/auth/me`, `/api/lessons`, `/api/quizzes`, `/api/users/me/progress`, `/api/mistakes` and `/api/notifications` returned 200.
 
 ### 4. Profile picture
 - Today: the button shows "Not ready yet".

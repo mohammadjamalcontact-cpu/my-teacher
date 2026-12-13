@@ -26,6 +26,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from motor.motor_asyncio import AsyncIOMotorClient
 from pymongo import ASCENDING, DESCENDING, IndexModel
+from pymongo.errors import DuplicateKeyError
 from pydantic import BaseModel, EmailStr, Field
 
 from emergentintegrations.llm.chat import LlmChat, StreamDone, TextDelta, UserMessage
@@ -751,19 +752,38 @@ async def record_wrong_answers(user_id: str, quiz_id: str, wrong: List[Dict[str,
                 {"mistake_id": existing["mistake_id"]}, {"$set": updates, "$inc": {"wrong_count": 1}}
             )
             continue
-        await db.mistakes.insert_one(
-            MistakeDoc(
-                mistake_id=f"mis_{uuid.uuid4().hex[:12]}",
-                user_id=user_id,
-                quiz_id=quiz_id,
-                question_id=item["question_id"],
-                status="new",
-                wrong_count=1,
-                review_count=0,
-                last_answer_index=item["answer_index"],
-                last_attempted_at=now,
-            ).to_mongo()
-        )
+        try:
+            await db.mistakes.insert_one(
+                MistakeDoc(
+                    mistake_id=f"mis_{uuid.uuid4().hex[:12]}",
+                    user_id=user_id,
+                    quiz_id=quiz_id,
+                    question_id=item["question_id"],
+                    status="new",
+                    wrong_count=1,
+                    review_count=0,
+                    last_answer_index=item["answer_index"],
+                    last_attempted_at=now,
+                ).to_mongo()
+            )
+        except DuplicateKeyError:
+            # Two attempts saved this question at the same time. Keep one record
+            # and count the extra wrong answer on it.
+            update: Dict[str, Any] = {
+                "last_answer_index": item["answer_index"],
+                "last_attempted_at": now,
+                "updated_at": now,
+            }
+            existing = await db.mistakes.find_one(
+                {"user_id": user_id, "quiz_id": quiz_id, "question_id": item["question_id"]}, {"_id": 0}
+            )
+            if existing and existing.get("status") == "mastered":
+                update["status"] = "needs_practice"
+                update["mastered_at"] = None
+            await db.mistakes.update_one(
+                {"user_id": user_id, "quiz_id": quiz_id, "question_id": item["question_id"]},
+                {"$set": update, "$inc": {"wrong_count": 1}},
+            )
 
 
 @app.post("/api/quizzes/{quiz_id}/submit")
@@ -783,6 +803,13 @@ async def submit_quiz(quiz_id: str, input: QuizSubmitInput, user: dict = Depends
         if not session or session.get("quiz_id") != quiz_id:
             raise HTTPException(status_code=404, detail="Timed session not found")
         if session.get("submitted"):
+            raise HTTPException(status_code=409, detail="This quiz is already submitted")
+        # Claim the session in one step, so two fast submits cannot both win.
+        claim = await db.quiz_sessions.find_one_and_update(
+            {"session_id": session["session_id"], "user_id": user["user_id"], "submitted": False},
+            {"$set": {"submitted": True, "submitted_at": utcnow()}},
+        )
+        if not claim:
             raise HTTPException(status_code=409, detail="This quiz is already submitted")
         mode = "timed"
         now_ts = time.time()
@@ -807,7 +834,7 @@ async def submit_quiz(quiz_id: str, input: QuizSubmitInput, user: dict = Depends
                 ).to_mongo()
             )
             await db.quiz_sessions.update_one(
-                {"session_id": session["session_id"]}, {"$set": {"submitted": True, "attempt_id": attempt_id}}
+                {"session_id": session["session_id"]}, {"$set": {"attempt_id": attempt_id}}
             )
             return {"score": 0, "total": total, "points_earned": 0, "timed_out": True, "attempt_id": attempt_id, "answers": []}
 
@@ -858,7 +885,7 @@ async def submit_quiz(quiz_id: str, input: QuizSubmitInput, user: dict = Depends
     )
     if session:
         await db.quiz_sessions.update_one(
-            {"session_id": session["session_id"]}, {"$set": {"submitted": True, "attempt_id": attempt_id}}
+            {"session_id": session["session_id"]}, {"$set": {"attempt_id": attempt_id}}
         )
 
     updates = touch_streak(user)
