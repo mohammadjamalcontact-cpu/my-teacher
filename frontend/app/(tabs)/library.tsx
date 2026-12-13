@@ -2,19 +2,17 @@
 // type filters, then the rest of the lessons as cards.
 import { Ionicons } from "@react-native-vector-icons/ionicons";
 import { useLocalSearchParams, useRouter } from "expo-router";
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { Image, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { api } from "@/src/api";
-import { useAuth } from "@/src/auth";
 import { Avatar } from "@/src/components/Avatar";
 import { EmptyState, ErrorState, SkeletonCard } from "@/src/components/ui";
 import { row, txtAlign, useI18n } from "@/src/i18n";
 import { usesNativeTabs } from "@/src/navigation";
 import { makeStyles, radius, spacing, useTheme } from "@/src/theme";
-import { storage } from "@/src/utils/storage";
 
 type LessonSummary = {
   lesson_id: string;
@@ -47,28 +45,20 @@ export default function LibraryScreen() {
   const [type, setType] = useState<"" | "book" | "video" | "presentation">("");
   const [subject, setSubject] = useState("");
   const [tab, setTab] = useState<"library" | "saved">("library");
-  const [savedIds, setSavedIds] = useState<string[]>([]);
-  const { user } = useAuth();
-  const savedKey = `saved_lessons_${user?.user_id ?? "guest"}`;
+  const queryClient = useQueryClient();
 
-  // Saved lessons live on the device, one list per account.
-  useEffect(() => {
-    storage.getItem<string>(savedKey, "").then((raw) => {
-      if (!raw) return;
-      try {
-        const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed)) setSavedIds(parsed.filter((x) => typeof x === "string"));
-      } catch {
-        // bad data on the device: start empty
-      }
-    });
-  }, [savedKey]);
+  // Saved lessons live on the server, so a new phone shows the same shelf.
+  const savedIdsQuery = useQuery<{ lesson_ids: string[] }>({
+    queryKey: ["saved-lessons"],
+    queryFn: () => api("/me/saved-lessons"),
+  });
+  const savedIds = savedIdsQuery.data?.lesson_ids ?? [];
 
-  const toggleSave = (id: string) => {
-    const next = savedIds.includes(id) ? savedIds.filter((x) => x !== id) : [...savedIds, id];
-    setSavedIds(next);
-    storage.setItem(savedKey, JSON.stringify(next));
-  };
+  const toggleSave = useMutation({
+    mutationFn: (id: string) =>
+      api(`/me/saved-lessons/${id}`, { method: savedIds.includes(id) ? "DELETE" : "PUT" }),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ["saved-lessons"] }),
+  });
 
   useEffect(() => {
     setSubject(typeof params.subject === "string" ? params.subject : "");
@@ -270,7 +260,7 @@ export default function LibraryScreen() {
                     </View>
                     <Pressable
                       testID={`library-unsave-${l.lesson_id}`}
-                      onPress={() => toggleSave(l.lesson_id)}
+                      onPress={() => toggleSave.mutate(l.lesson_id)}
                       style={({ pressed }) => [styles.savedChip, row(isRTL), pressed && { opacity: 0.8 }]}
                       accessibilityRole="button"
                       accessibilityLabel={`${t("unsave_lesson")}: ${title(l)}`}
@@ -369,7 +359,7 @@ export default function LibraryScreen() {
                     <Image source={{ uri: featured.thumbnail_url }} style={styles.featureImage} resizeMode="cover" />
                     <Pressable
                       testID={`library-save-${featured.lesson_id}`}
-                      onPress={() => toggleSave(featured.lesson_id)}
+                      onPress={() => toggleSave.mutate(featured.lesson_id)}
                       style={({ pressed }) => [styles.saveButton, pressed && { opacity: 0.8 }]}
                       accessibilityRole="button"
                       accessibilityLabel={`${savedIds.includes(featured.lesson_id) ? t("unsave_lesson") : t("save_lesson")}: ${title(featured)}`}
@@ -470,7 +460,7 @@ export default function LibraryScreen() {
                     <Image source={{ uri: l.thumbnail_url }} style={styles.featureImage} resizeMode="cover" />
                     <Pressable
                       testID={`library-save-${l.lesson_id}`}
-                      onPress={() => toggleSave(l.lesson_id)}
+                      onPress={() => toggleSave.mutate(l.lesson_id)}
                       style={({ pressed }) => [styles.saveButton, pressed && { opacity: 0.8 }]}
                       accessibilityRole="button"
                       accessibilityLabel={`${savedIds.includes(l.lesson_id) ? t("unsave_lesson") : t("save_lesson")}: ${title(l)}`}

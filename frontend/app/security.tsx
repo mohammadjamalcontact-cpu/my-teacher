@@ -2,6 +2,7 @@
 // password, sign out of all devices, and delete account with confirmation.
 import { Ionicons } from "@react-native-vector-icons/ionicons";
 import { useRouter } from "expo-router";
+import { openBrowserAsync } from "expo-web-browser";
 import { useCallback, useEffect, useState } from "react";
 import { Modal, Pressable, ScrollView, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -34,6 +35,7 @@ export default function SecurityScreen() {
   const [saving, setSaving] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [deletePassword, setDeletePassword] = useState("");
+  const [googleOpen, setGoogleOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
 
   const loadSessions = useCallback(async () => {
@@ -201,7 +203,7 @@ export default function SecurityScreen() {
 
           <Pressable
             testID="security-change-password"
-            onPress={() => (isGoogle ? showToast(t("not_ready"), "info") : setPwOpen(true))}
+            onPress={() => (isGoogle ? setGoogleOpen(true) : setPwOpen(true))}
             style={({ pressed }) => [styles.actionButton, pressed && { opacity: 0.9 }]}
             accessibilityRole="button"
           >
@@ -219,11 +221,7 @@ export default function SecurityScreen() {
 
           <Pressable
             testID="security-delete-account"
-            onPress={() =>
-              isGoogle
-                ? showToast(t("sec_not_connected"), "info")
-                : setDeleteOpen(true)
-            }
+            onPress={() => setDeleteOpen(true)}
             style={({ pressed }) => [styles.deleteButton, pressed && { opacity: 0.9 }]}
             accessibilityRole="button"
           >
@@ -260,6 +258,42 @@ export default function SecurityScreen() {
                 <Text style={styles.confirmText}>{saving ? t("saving") : t("sec_save_password")}</Text>
               </Pressable>
             </View>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Google password is managed outside the app */}
+      <Modal
+        visible={googleOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setGoogleOpen(false)}
+      >
+        <View style={styles.modalBackdrop}>
+          <View style={styles.modalCard} testID="security-google-modal">
+            <Text style={[styles.modalTitle, txtAlign(isRTL)]}>{t("sec_google_pw_title")}</Text>
+            <Text style={[styles.modalBody, txtAlign(isRTL)]}>{t("sec_google_pw_body")}</Text>
+            <View style={[styles.actionRow, row(isRTL)]}>
+              <Pressable
+                testID="security-open-google"
+                onPress={() => {
+                  setGoogleOpen(false);
+                  openBrowserAsync("https://myaccount.google.com/security").catch(() => {});
+                }}
+                style={({ pressed }) => [styles.confirmButton, pressed && { opacity: 0.9 }]}
+                accessibilityRole="link"
+              >
+                <Text style={styles.confirmText}>{t("sec_open_google")}</Text>
+              </Pressable>
+            </View>
+            <Pressable
+              testID="security-google-close"
+              onPress={() => setGoogleOpen(false)}
+              style={({ pressed }) => [styles.cancelButton, pressed && { opacity: 0.9 }]}
+              accessibilityRole="button"
+            >
+              <Text style={styles.cancelText}>{t("cancel")}</Text>
+            </Pressable>
           </View>
         </View>
       </Modal>
