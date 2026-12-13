@@ -78,7 +78,12 @@ MongoDB, so they follow the student to a new phone.
   account deletion, password account deletion).
 - Full backend suite: **29 passed**.
 - `npx tsc --noEmit`: exit 0.
-- Not run: any test on a real phone. The screens were not clicked through here.
+- Checked in the web preview as a real student: the Help support form sent a
+  message (row in `support_requests` with the student's email), one Good rating
+  saved a flashcard row due tomorrow and the screen showed "Next review", the
+  course bookmark saved both Math lessons, and Library → Saved listed them.
+- Not run: any test on a real phone, and the glossary form was not clicked
+  through (its endpoints are covered by the backend tests).
 
 ---
 
